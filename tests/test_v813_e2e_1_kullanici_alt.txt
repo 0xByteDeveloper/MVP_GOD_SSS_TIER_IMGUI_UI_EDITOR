@@ -1,0 +1,22 @@
+# v8.13 E2E 1/4 — KULLANICI SENARYOSU (x1): yan yana 2 buton, alt kenardan
+# büyütürken komşunun ALT hizasına yapışsın (grid AÇIK).
+# button1 104x24 @ (240,320) BOYUTLANIYOR; button2 120x32 @ (369,320) hedef.
+# Alt tutamaktan +6: ham alt 350 → hedef alt 352 (d=+2) → Height=32.
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 104
+set button1 Height 24
+set button2 Width 120
+set button2 Height 32
+wait 30
+select button1
+wait 5
+sizehold button1 b 0 6
+wait 40
+snaplines /tmp/v813_1.txt
+release
+wait 25
+objsize button1 /tmp/v813_1_sizes.txt
+save /tmp/v813_1.imgod
+quit

@@ -1742,6 +1742,31 @@ static void SelftestStep() {
                 s_status = "release";
             }
         }
+        else if (cmd == "sizehold") {
+            // v8.13: sizehold <isim> <kenar> <dx> <dy> — nesneyi TUTAMACINDAN
+            // sürükler ve tuş BASILI tutar (boyutlandırma snapline e2e kanıtı).
+            // Kenar: tl/t/tr/r/br/b/bl/l (veya 0-7) — HandleCorners: 0=TL 1=üst
+            // 2=TR 3=sağ 4=BR 5=alt 6=BL 7=sol. Nesne SEÇİLİ olmalı: scriptte
+            // önce 'select <isim>' (doğrudan seçim — fare mesajlarıyla seçim
+            // yapıp tutamağı aynı karede yakalamak zamanlamaya bağlıydı).
+            std::string n, edge; int dx, dy; iss >> n >> edge >> dx >> dy;
+            HWND hwnd = (HWND)g_mainHwnd;
+            float rx, ry, rw, rh;
+            static const char* kEdges[8] = { "tl", "t", "tr", "r", "br", "b", "bl", "l" };
+            int h = -1;
+            for (int i = 0; i < 8; ++i) if (edge == kEdges[i]) h = i;
+            if (h < 0 && edge.size() == 1 && edge[0] >= '0' && edge[0] <= '7') h = edge[0] - '0';
+            if (hwnd && h >= 0 && canvas::ObjRectOf(n, &rx, &ry, &rw, &rh)) {
+                static const float kOX[8] = { 0, 0.5f, 1, 1, 1, 0.5f, 0, 0 };
+                static const float kOY[8] = { 0, 0,   0, 0.5f, 1, 1,   1, 0.5f };
+                int x1 = (int)(rx + rw * kOX[h]), y1 = (int)(ry + rh * kOY[h]); // tutamaç
+                Inject(0, WM_MOUSEMOVE, 0, MAKELPARAM(x1, y1));            // tutamaç üstünde
+                Inject(0, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x1, y1)); // tutamaç yakalandı
+                Inject(2, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x1 + dx / 2, y1 + dy / 2));
+                Inject(4, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x1 + dx, y1 + dy));
+                s_status = "sizehold " + n + " " + edge;
+            }
+        }
         else if (cmd == "snaplines") {
             // v8.10: snaplines [dosya] — o anki (draghold sırasındaki) kılavuz
             // çizgi kumesini yazar: eksen,tur,konum,uzanim. tur: 0=sol/ust kenar,

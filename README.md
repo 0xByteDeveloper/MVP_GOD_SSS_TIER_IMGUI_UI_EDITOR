@@ -1,4 +1,4 @@
-# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.12)
+# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.13)
 
 M2GodWin32 Faz 2.30 evreninin **saf Dear ImGui** dönüşümü: WYSIWYG form tasarımcısı +
 kod üreticisi + **Proje Yöneticisi**. Editör tamamen ImGui ile çizilir; ürettiği projeler
@@ -93,6 +93,32 @@ tests/                17 Wine senaryosu + mantık testleri (v7..v8.4) + make_sdk
 ```
 
 ## Sürüm notları
+- v8.13: **BOYUTLANDIRMA HİZALAMASI (resize snaplines) + RAKİP-AI ANALİZİ P0 DÜZELTMELERİ**.
+  **1) x1 — BÜYÜT/KÜÇÜLT HİZALAMASI** (kullanıcı: "nesneyi büyütürken/küçültürken de
+  hizalayabileyim — yan yana 2 buton, alt kenardan büyütürken yanındaki butonun
+  hizasına hizalanabilsin; yalnız alt değil TÜM kenar/köşelerde olsun"):
+  `snap::CalcResize` — hareketli tutamaç kenarı hedeflerin ÜÇ hattına (aynı kenar /
+  karşı kenar / merkez) yapışır; beraberlikte yön → aynı>karşı>merkez; sabit kenar
+  ASLA itilmez; hizalanan eksende ızgara EZİLİR (v8.12 kuralı), ALT geçici kapatır;
+  kılavuz çizgisi ortak çizimde (merkez → turuncu). Hata düzeltmeleri: grup kutusu
+  önceki karenin çizim boyutundan okunduğundan snap'li sonuç SALINIYORDU (30↔32) —
+  artık ham kenarlardan; `sizehold` selftest komutu (e2e).
+  **2) x2 — rakip AI incelemesinin P0'ları (tümü DOĞRULANDI ve düzeltildi):**
+  ListBox SelectionChanged (Draw hep `return false` döndürüyordu — artık seçim
+  değişince true); Menu Commands (`cmds.empty() continue` TÜM komutları yutuyordu);
+  eksik olay bağları: Button Held, SliderFloat Deactivated, ProgressBar/Panel/
+  ChildWindow/PlotLines Hovered, CollapsingHeader/TreeNode Toggled, TabBar
+  TabChanged, Popup Opened/Closed; FontRef artık gerçekten yüklenir (Load/Push/Pop,
+  fonts/ klasörü); RadioButton tıklamada seçilir + RadioGroup ("Group" özelliği —
+  WinForms karşılığı, senkron üretilir); ayrıca özel işleyici adları artık
+  ÇAĞRILARDA da kullanılıyor (eski kod prototipi lb_Sel yapıp çağrıyı
+  listBox1_SelectionChanged yapan üretilen projeyi DERLENMEZ hale getiriyordu).
+  **Doğrulama:** test_v813_logic 63 PASS (birim + akış + üretim + Global.h ve
+  Form1.cpp GERÇEK Mingw sözdizim derlemesi); katalog↔codegen olay guard'ı
+  (rakibin önerisi: katalogda görünen her olay bağlanmalı); Wine e2e 11 PASS
+  (kullanıcı senaryosu: alt +6 → komşu altı 352/Height 32; grid dışı hat 350;
+  sağ kenar → komşu soluna bitişik Width 129; ızgara korunumu 48); regresyonlar
+  v8.11=21, v8.12=11 e2e + tüm birim paketi 0 FAIL; x11snap görsel kanıtları.
 - v8.12: **SNAPLINE > IZGARA** (kullanıcı: "boyutlar buton1 120x32, buton2 104x24
   olunca ORTALAMA olmuyor — sadece üst ve alt kenar oluyor; ORTA da olabilmeli").
   **KÖK NEDEN:** ızgara (GRID_SIZE=8) yumuşatması snap hesabından ÖNCE

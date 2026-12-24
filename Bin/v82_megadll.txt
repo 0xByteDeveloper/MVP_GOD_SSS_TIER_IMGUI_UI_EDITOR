@@ -1,0 +1,21 @@
+total=20 ok=20 fail=0 backend=dx11
+0	OK	Dx8 · x86 · Release	x86	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx8\V82Denem.dll
+1	OK	Dx8 · x64 · Release	x64	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx8\x64\V82Denem.dll
+2	OK	Dx9 · x86 · Release	x86	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx9\V82Denem.dll
+3	OK	Dx9 · x64 · Release	x64	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx9\x64\V82Denem.dll
+4	OK	Dx10 · x86 · Release	x86	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx10\V82Denem.dll
+5	OK	Dx10 · x64 · Release	x64	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx10\x64\V82Denem.dll
+6	OK	Dx11 · x86 · Release	x86	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx11\V82Denem.dll
+7	OK	Dx11 · x64 · Release	x64	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx11\x64\V82Denem.dll
+8	OK	Dx12 · x86 · Release	x86	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx12\V82Denem.dll
+9	OK	Dx12 · x64 · Release	x64	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Release\dx12\x64\V82Denem.dll
+10	OK	Dx8 · x86 · Debug	x86	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx8\V82Denem.dll
+11	OK	Dx8 · x64 · Debug	x64	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx8\x64\V82Denem.dll
+12	OK	Dx9 · x86 · Debug	x86	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx9\V82Denem.dll
+13	OK	Dx9 · x64 · Debug	x64	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx9\x64\V82Denem.dll
+14	OK	Dx10 · x86 · Debug	x86	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx10\V82Denem.dll
+15	OK	Dx10 · x64 · Debug	x64	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx10\x64\V82Denem.dll
+16	OK	Dx11 · x86 · Debug	x86	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx11\V82Denem.dll
+17	OK	Dx11 · x64 · Debug	x64	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx11\x64\V82Denem.dll
+18	OK	Dx12 · x86 · Debug	x86	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx12\V82Denem.dll
+19	OK	Dx12 · x64 · Debug	x64	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\dx12\x64\V82Denem.dll

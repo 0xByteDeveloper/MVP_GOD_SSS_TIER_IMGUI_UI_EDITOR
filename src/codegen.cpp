@@ -12,6 +12,7 @@
 #include "imgod.h"
 #include <sstream>
 #include <set>
+#include <map>       // v8.13: RadioGroup senkronu (grup → radyo listesi)
 
 namespace codegen {
 
@@ -164,6 +165,32 @@ static void EmitEventCall(EmitCtx& ctx, const Ctrl* c, const std::string& cond, 
     ctx.body << "    if (" << cond << ") " << h << "();\n";
 }
 
+// v8.13 — RadioGroup senkronu (rakip analizin tespiti + WinForms davranışı):
+// "Group" özelliği AYNI olan RadioButton'lardan işaretli olan, aynı gruptaki
+// diğerlerinin işaretini HER KAREDE kaldırır — grupta yalnız BİRİ seçili
+// kalır. Form Render() gövdesinin SONUNA (tüm kontrollerden sonra) yazılır;
+// radyo tıklamada kendini işaretler (IMOD::RadioButton v8.13), bu blok da
+// aynı gruptakileri kapatır. Boş Group = bağımsız radyo (senkron yok).
+static void EmitRadioGroupSync(EmitCtx& ctx, const Model& m) {
+    std::map<std::string, std::vector<std::string>> groups;
+    for (Ctrl* c : m.ctrls) {
+        if (c->type != "RadioButton") continue;
+        std::string g = StrOf(c, "Group", "");
+        if (g.empty()) continue;
+        groups[g].push_back(c->name);
+    }
+    for (auto& kv : groups) {
+        if (kv.second.size() < 2) continue;   // tek başına grup — senkron gereksiz
+        ctx.body << "    // v8.13 RadioGroup \"" << kv.first << "\": biri seçilince aynı gruptakiler kapanır\n";
+        for (size_t i = 0; i < kv.second.size(); ++i) {
+            ctx.body << "    if (" << kv.second[i] << ".Active) { ";
+            for (size_t j = 0; j < kv.second.size(); ++j)
+                if (j != i) ctx.body << kv.second[j] << ".Active = false; ";
+            ctx.body << "}\n";
+        }
+    }
+}
+
 // tasarım özelliği → initlist bağlama satırı (WinForms InitializeComponent ruhu:
 // değerler FORM YAPICISINDA bir kez bağlanır, kullanıcı kodu runtime'da serbestçe değiştirir)
 // v7.4: aynı satır Reset() gövdesine de gider — CloseForm formu YENİDEN DOĞURUR:
@@ -208,15 +235,26 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         if (c->GetB("Repeat")) ctx.body << "    ImGui::PushButtonRepeat(true);\n";
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         if (c->GetB("Small"))
-            ctx.body << "    if (ImGui::SmallButton(" << ULabel(c, "Text", "Buton") << ")) " << HandlerOf(c->name, "Click") << "();\n";
+            EmitEventCall(ctx, c, "ImGui::SmallButton(" + std::string(ULabel(c, "Text", "Buton")) + ")", "Click");
         else
-            ctx.body << "    if (ImGui::Button(" << ULabel(c, "Text", "Buton") << ", " << size << ")) " << HandlerOf(c->name, "Click") << "();\n";
+            EmitEventCall(ctx, c, "ImGui::Button(" + std::string(ULabel(c, "Text", "Buton")) + ", " + size + ")", "Click");
+        // v8.13: EmitEventCall — kullanıcı Events panelinde özel işleyici adı
+        // girdiyse (ör. btnKaydet_OnOk) ÇAĞRI da o adı kullanır; HandlerOf
+        // varsayılanı yalnız boşken. (Eski kod özel adı yoksayıyordu → prototip
+        // lb_Sel ama çağrı listBox1_SelectionChanged → üretilen proje DERLENMİYORDU.)
         if (c->GetB("Repeat")) ctx.body << "    ImGui::PopButtonRepeat();\n";
         auto it = c->events.find("Hovered");
         if (it != c->events.end() && !it->second.empty())
             ctx.body << "    if (ImGui::IsItemHovered()) " << it->second << "();\n";
         if (!StrOf(c, "Tooltip", "").empty())
             ctx.body << "    if (ImGui::IsItemHovered()) ImGui::SetTooltip(\"%s\", " << UPlain(StrOf(c, "Tooltip", "")) << ");\n";
+        // v8.13 — "Held" (basılı tutulunca): katalogda tanımlıydı, üretilen
+        // uygulamada HİÇ çağrılmıyordu (rakip analizin tespiti — artık bağlı)
+        {
+            auto itH = c->events.find("Held");
+            if (itH != c->events.end() && !itH->second.empty())
+                ctx.body << "    if (ImGui::IsItemActive()) " << itH->second << "();   // v8.13 Held\n";
+        }
         ctx.decls << "    // " << c->name << " : Button — tasarım: " << StrOf(c, "Text", "") << "\n";
     }
     else if (t == "Checkbox") {
@@ -227,7 +265,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Height = " + std::to_string(c->h > 0 ? c->h : 0));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Checked0 = " << (c->GetB("Checked") ? "true" : "false") << ";\n";
-        ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "Checked") << "();\n";
+        EmitEventCall(ctx, c, c->name + ".Draw()", "Checked");   // v8.13: özel ad saygısı
         ctx.decls << "    IMOD::Checkbox " << c->name << ";   // tasarım: " << StrOf(c, "Text", "") << "\n";
         ctx.resets << "    " << c->name << ".Checked = " << (c->GetB("Checked") ? "true" : "false") << ";   // tasarım değeri\n";
     }
@@ -237,7 +275,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));
         Bind(ctx, c, "Height = " + std::to_string(c->h > 0 ? c->h : 0));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
-        ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "Click") << "();\n";
+        EmitEventCall(ctx, c, c->name + ".Draw()", "Click");   // v8.13: özel ad saygısı
         ctx.decls << "    IMOD::RadioButton " << c->name << ";\n";
     }
     else if (t == "SliderFloat" || t == "SliderInt" || t == "DragFloat" || t == "DragInt" ||
@@ -279,7 +317,15 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
             Bind(ctx, c, "Height = " + std::to_string(c->h > 0 ? c->h : 0));
         std::string defEv = (t == "InputText" || t == "InputTextMultiline" || t == "TextBox" || t == "TextBoxMultiline") ? "TextChanged" : "ValueChanged";
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
-        ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, defEv) << "();\n";
+        EmitEventCall(ctx, c, c->name + ".Draw()", defEv);   // v8.13: özel ad saygısı
+        // v8.13 — "Deactivated" (kaydırma bitince): SliderFloat katalogda
+        // tanımlıydı, çağrılmıyordu (rakip analizin tespiti). SliderInt/Drag*/Input*
+        // kataloğunda bu olay YOK — yalnız SliderFloat'ta üretilir.
+        if (t == "SliderFloat") {
+            auto itD = c->events.find("Deactivated");
+            if (itD != c->events.end() && !itD->second.empty())
+                ctx.body << "    if (ImGui::IsItemDeactivated()) " << itD->second << "();   // v8.13 Deactivated\n";
+        }
         // TextBox = ImGui::InputText sarmalayıcısı (IMOD::InputText) — ad M2God sözlüğü
         ctx.decls << "    IMOD::" << (t == "TextBox" ? "InputText" : (t == "TextBoxMultiline" ? "InputTextMultiline" : t)) << " " << c->name << ";   // tasarım: " << StrOf(c, "Text", "") << "\n";
         // v7.4: metin kutuları Buffer'ı Value'dan doldurur — Reset'te buffer da
@@ -313,7 +359,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         if (t == "ListBox")
             Bind(ctx, c, "Size = " + Vec2Arg(c->w, c->h));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
-        ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "SelectionChanged") << "();\n";
+        EmitEventCall(ctx, c, c->name + ".Draw()", "SelectionChanged");   // v8.13: özel ad saygısı
         ctx.decls << "    IMOD::" << t << " " << c->name << ";\n";
     }
     else if (t == "ColorEdit4") {
@@ -325,7 +371,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));   // WYSIWYG genişlik
         Bind(ctx, c, std::string("NoInputs = ") + (c->GetB("AlphaPreview") ? "false" : "true"));   // canvas kipiyle aynı
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
-        ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "ColorChanged") << "();\n";
+        EmitEventCall(ctx, c, c->name + ".Draw()", "ColorChanged");   // v8.13: özel ad saygısı
         ctx.decls << "    IMOD::ColorEdit4 " << c->name << ";\n";
     }
     else if (t == "ProgressBar") {
@@ -335,6 +381,12 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
                                         c->h ? c->h : (int)strtol(NumOf(c, "Height", "18").c_str(), nullptr, 10)));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Draw();\n";
+        // v8.13 — "Hovered": ProgressBar katalogda tanımlıydı, çağrılmıyordu
+        {
+            auto itH = c->events.find("Hovered");
+            if (itH != c->events.end() && !itH->second.empty())
+                ctx.body << "    if (ImGui::IsItemHovered()) " << itH->second << "();   // v8.13 Hovered\n";
+        }
         ctx.decls << "    IMOD::ProgressBar " << c->name << ";\n";
     }
     else if (t == "Separator") {
@@ -411,6 +463,13 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
                                         c->h ? c->h : (int)strtol(NumOf(c, "Height", "120").c_str(), nullptr, 10)));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Draw();\n";
+        // v8.13 — "Hovered": PlotLines katalogda tanımlıydı, çağrılmıyordu
+        // (PlotHistogram kataloğunda bu olay yoktur — yalnız PlotLines)
+        if (t == "PlotLines") {
+            auto itH = c->events.find("Hovered");
+            if (itH != c->events.end() && !itH->second.empty())
+                ctx.body << "    if (ImGui::IsItemHovered()) " << itH->second << "();   // v8.13 Hovered\n";
+        }
         ctx.decls << "    IMOD::" << t << " " << c->name << ";\n";
     }
     else if (t == "Panel") {
@@ -425,6 +484,14 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         ctx.body << "    " << c->name << ".Begin();\n";
         for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) EmitCtrl(ctx, ch);
         ctx.body << "    " << c->name << ".End();\n";
+        // v8.13 — "Hovered": Panel katalogda tanımlıydı, çağrılmıyordu. Panel
+        // BEGIN içinde IsWindowHovered ile ölçülür (End sonrası son öğe
+        // artık panelin kendisi DEĞİLDIR — güvenli olan üye üzerinden okumak)
+        {
+            auto itH = c->events.find("Hovered");
+            if (itH != c->events.end() && !itH->second.empty())
+                ctx.body << "    if (" << c->name << ".Hovered) " << itH->second << "();   // v8.13 Hovered\n";
+        }
         ctx.decls << "    IMOD::Panel " << c->name << ";\n";
     }
     else if (t == "ChildWindow") {
@@ -436,6 +503,12 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         ctx.body << "    " << c->name << ".Begin();\n";
         for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) EmitCtrl(ctx, ch);
         ctx.body << "    " << c->name << ".End();\n";
+        // v8.13 — "Hovered": ChildWindow katalogda tanımlıydı, çağrılmıyordu
+        {
+            auto itH = c->events.find("Hovered");
+            if (itH != c->events.end() && !itH->second.empty())
+                ctx.body << "    if (" << c->name << ".Hovered) " << itH->second << "();   // v8.13 Hovered\n";
+        }
         ctx.decls << "    IMOD::ChildWindow " << c->name << ";\n";
     }
     else if (t == "GroupBox") {
@@ -458,6 +531,13 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         ctx.body << "    if (" << c->name << ".Begin()) {\n";
         for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) EmitCtrl(ctx, ch);
         ctx.body << "    }\n";
+        // v8.13 — "Toggled" (aç/kapa değişince): CollapsingHeader/TreeNode
+        // katalogda tanımlıydı, çağrılmıyordu (rakip analizin tespiti)
+        {
+            auto itT = c->events.find("Toggled");
+            if (itT != c->events.end() && !itT->second.empty())
+                ctx.body << "    if (" << c->name << ".Toggled) " << itT->second << "();   // v8.13 Toggled\n";
+        }
         ctx.body << "    " << c->name << ".End();   // child dengesi — her zaman\n";
         ctx.decls << "    IMOD::" << t << " " << c->name << ";\n";
     }
@@ -466,25 +546,50 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         // BOYUT UYGULA (W+H): sekmeler W×H child bölgesine çizilir (canvas aynı).
         Bind(ctx, c, "Size = " + FVec2(c->w ? c->w : (int)strtol(NumOf(c, "Width", "400").c_str(), nullptr, 10),
                                         c->h ? c->h : (int)strtol(NumOf(c, "Height", "220").c_str(), nullptr, 10)));
+        Bind(ctx, c, "Selected = 0");   // v8.13: aktif sekme defteri (TabChanged olayı)
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    if (" << c->name << ".Begin()) {\n";
         std::string items = StrOf(c, "Items", "Genel|Ayarlar");
+        int tabIdx = 0;   // v8.13: hangi sekme açık — defter tutulur, değişince TabChanged
         for (auto& s : SplitW(Utf8ToWideStr(items), L'|')) {
             std::string title = WideStrToUtf8(s);
             ctx.body << "    if (ImGui::BeginTabItem(" << UPlain(title) << ")) {\n";
+            ctx.body << "        if (" << c->name << ".Selected != " << tabIdx << ") { "
+                     << c->name << ".Selected = " << tabIdx << "; "
+                     << c->name << ".TabChanged = true; }   // v8.13\n";
             for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) {
                 std::string owner = ch->Get("TabOwner", "");
                 if (owner == title) EmitCtrl(ctx, ch);
             }
             ctx.body << "        ImGui::EndTabItem();\n    }\n";
+            tabIdx++;
         }
         ctx.body << "    }\n";
         ctx.body << "    " << c->name << ".End();   // child dengesi — her zaman\n";
+        // v8.13 — "TabChanged" (aktif sekme değişince): katalogda tanımlıydı,
+        // çağrılmıyordu (rakip analizin tespiti). Bayrak çağrıda temizlenir.
+        {
+            auto itT = c->events.find("TabChanged");
+            if (itT != c->events.end() && !itT->second.empty())
+                ctx.body << "    if (" << c->name << ".TabChanged) { " << c->name << ".TabChanged = false; " << itT->second << "(); }   // v8.13 TabChanged\n";
+            else
+                ctx.body << "    " << c->name << ".TabChanged = false;   // v8.13: bayrak temizliği\n";
+        }
         ctx.decls << "    IMOD::TabBar " << c->name << ";\n";
     }
     else if (t == "Popup") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Pencere"));    // modal başlığı + benzersiz kimlik
         ctx.body << "    " << c->name << ".Draw();\n";
+        // v8.13 — "Opened"/"Closed": Popup katalogda tanımlıydı, çağrılmıyordu
+        // (rakip analizin tespiti). ModalPopup Begin() geçiş bayraklarından okunur.
+        {
+            auto itO = c->events.find("Opened");
+            if (itO != c->events.end() && !itO->second.empty())
+                ctx.body << "    if (" << c->name << ".Opened) " << itO->second << "();   // v8.13 Opened\n";
+            auto itC = c->events.find("Closed");
+            if (itC != c->events.end() && !itC->second.empty())
+                ctx.body << "    if (" << c->name << ".Closed) " << itC->second << "();   // v8.13 Closed\n";
+        }
         ctx.decls << "    IMOD::ModalPopup " << c->name << ";\n";
     }
     else if (t == "Table") {
@@ -509,14 +614,17 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
             menus += UPlain(WideStrToUtf8(s));
         }
         std::string cmds;
+        // v8.13 HATA DÜZELTİLDİ (rakip analizin tespiti): eski döngüde
+        // cmds.empty() iken continue İLK öğede cmds hep boş olduğundan
+        // TÜM komutları yutuyordu — menü komutları üretilen projeye HİÇ
+        // gitmiyordu. Menus döngüsündeki doğru desen kullanılır.
         for (auto& s : SplitW(Utf8ToWideStr(StrOf(c, "Commands", "")), L'|')) {
-            if (cmds.empty()) continue;
             if (!cmds.empty()) cmds += ", ";
             cmds += UPlain(WideStrToUtf8(s));
         }
         Bind(ctx, c, "Menus = { " + menus + " }");
         Bind(ctx, c, "Commands = { " + cmds + " }");
-        ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "MenuClick") << "();\n";
+        EmitEventCall(ctx, c, c->name + ".Draw()", "MenuClick");   // v8.13: özel ad saygısı
         ctx.decls << "    IMOD::MenuBarWrap " << c->name << ";\n";
     }
     else if (t == "Timer") {
@@ -528,7 +636,12 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         ctx.resets  << "    " << c->name << ".Interval = " << INum(StrOf(c, "Interval", "1000"), 1000) << ";\n";
         ctx.resets  << "    " << c->name << ".Enabled = " << (c->GetB("Enabled") ? "true" : "false") << ";\n";
         ctx.resets  << "    " << c->name << ".accum = 0.0;   // sayaç da sıfırlansın\n";
-        ctx.initlist << "    " << c->name << ".Tick = []{ " << HandlerOf(c->name, "Tick") << "(); };\n";
+        // v8.13: özel ad saygısı — Tick işleyicisi de kullanıcı adıyla bağlanır
+        {
+            auto itT = c->events.find("Tick");
+            std::string hT = itT != c->events.end() && !itT->second.empty() ? itT->second : HandlerOf(c->name, "Tick");
+            ctx.initlist << "    " << c->name << ".Tick = []{ " << hT << "(); };\n";
+        }
         ctx.initlist << "    Timers.push_back(&" << c->name << ");\n";
     }
     else if (t == "FontRef") {
@@ -536,6 +649,11 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Size = " + FNum((float)atof(NumOf(c, "Size", "18").c_str())));
         Bind(ctx, c, std::string("Bold = ") + (c->GetB("Bold") ? "true" : "false"));
         ctx.decls << "    IMOD::FontRef " << c->name << ";\n";
+        // v8.13 (rakip analizin tespiti): Resolve() HİÇ çağrılmıyordu, FontRef
+        // işlevsizdi. Artık form YAPICISINDA bir kez yüklenir (atlas kurulmadan
+        // ÖNCE — forms ilk kareden önce doğar): fonts/<Ad>.ttf denenir, olmazsa
+        // Ad'in kendisi (tam yol). Kullanım: if (fontRef1.Push()) { ... } fontRef1.Pop();
+        ctx.initlist << "    " << c->name << ".Load();   // v8.13: fontu gerçekten yükle\n";
     }
     else {
         ctx.body << "    /* bilinmeyen nesne: " << t << " " << c->name << " */\n";
@@ -649,6 +767,7 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
     std::vector<Ctrl*> tops;
     for (Ctrl* c : m.ctrls) if (!c->parent) tops.push_back(c);
     for (Ctrl* c : tops) EmitCtrl(ctx, c);
+    EmitRadioGroupSync(ctx, m);   // v8.13: radyo grubu senkronu — tüm kontrollerden SONRA
     o << ctx.body.str();
     o << "    ImGui::End();\n";
     if (_nStyleVar > 0) o << "    ImGui::PopStyleVar(" << _nStyleVar << ");\n";
@@ -888,6 +1007,7 @@ struct RadioButton {
         if (Width > 0)
             shown = FitTextToWidth(Text, Width - square - ImGui::GetStyle().FramePadding.x * 2.0f);
         bool clicked = ImGui::RadioButton(shown.c_str(), Active);
+        if (clicked) Active = true;   // v8.13: tıklamada SEÇİLİR (WinForms davranışı — eski kod tıklamayı YUTUYORDU)
         if (padPush) ImGui::PopStyleVar();
         return clicked;
     }
@@ -1020,17 +1140,23 @@ struct Combo {
 struct ListBox {
     std::string Text = "Liste";  std::vector<std::string> Items;  int Selected = 0;  int HeightItems = 5;
     ImVec2 Size = ImVec2(0, 0);   // tasarım boyutu — y<=0: HeightItems'ten otomatik (WYSIWYG)
+    // v8.13 HATA DÜZELTİLDİ (rakip analizin tespiti): Draw() her durumda
+    // 'return false' döndürüyordu — SelectionChanged ASLA tetiklenmiyordu.
+    // Artık seçim DEĞİŞİNCE true döner (üretim: if (Draw()) handler()).
     bool Draw() {
+        bool changed = false;
         ImVec2 sz = Size;
         if (sz.y <= 0.0f)
             sz.y = ImGui::GetTextLineHeightWithSpacing() * (HeightItems + 0.25f) + ImGui::GetStyle().FramePadding.y * 2.0f;
         if (ImGui::BeginListBox(Text.c_str(), sz)) {
             for (int i = 0; i < (int)Items.size(); i++) {
-                if (ImGui::Selectable(Items[i].c_str(), i == Selected)) Selected = i;
+                bool sel = (i == Selected);
+                if (ImGui::Selectable(Items[i].c_str(), sel) && !sel) { Selected = i; changed = true; }
+                if (sel) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndListBox();
         }
-        return false;
+        return changed;
     }
 };
 struct ColorEdit4 {
@@ -1100,9 +1226,12 @@ struct PlotHistogram {
 // konteynerler
 struct ChildWindow {
     std::string Text = "Child";  ImVec2 Size = ImVec2(300, 200);  bool Border = true;
+    bool Hovered = false;   // v8.13: fare bu child üzerinde mi (Hovered olayı)
     bool Begin() {
         ImGuiChildFlags cf = Border ? ImGuiChildFlags_Borders : 0;
-        return ImGui::BeginChild(Text.c_str(), Size, cf);
+        bool ok = ImGui::BeginChild(Text.c_str(), Size, cf);
+        Hovered = ImGui::IsWindowHovered();   // v8.13: child İÇİNDE ölçülür (End sonrası son öğe artık child DEĞİL)
+        return ok;
     }
     void End() { ImGui::EndChild(); }
 };
@@ -1141,10 +1270,13 @@ struct Panel {
     // yüzey). Text yalnızca benzersiz child kimliği için ("Görünür##panel1").
     std::string Text = "Panel";  ImVec2 Size = ImVec2(300, 200);
     bool Border = true;  float Rounding = -1.0f;
+    bool Hovered = false;   // v8.13: fare bu panel üzerinde mi (Hovered olayı)
     bool Begin() {
         if (Rounding >= 0.0f) ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, Rounding);
         ImGuiChildFlags cf = Border ? ImGuiChildFlags_Borders : 0;
-        return ImGui::BeginChild(Text.c_str(), Size, cf);
+        bool ok = ImGui::BeginChild(Text.c_str(), Size, cf);
+        Hovered = ImGui::IsWindowHovered();   // v8.13: panel İÇİNDE ölçülür
+        return ok;
     }
     void End() {
         ImGui::EndChild();
@@ -1154,7 +1286,7 @@ struct Panel {
 struct CollapsingHeader {
     std::string Text = "Başlık";  bool DefaultOpen = true;
     float Width = 0;   // >0: başlık bu genişlikte sınırlanır (child-clip — WYSIWYG)
-    bool Wrapped = false, WasOpen = false;
+    bool Wrapped = false, WasOpen = false, Toggled = false, Init = false;   // v8.13: Toggled olayı
     bool Begin() {
         if (Width > 0) {
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -1162,8 +1294,11 @@ struct CollapsingHeader {
             Wrapped = true;
         }
         ImGuiTreeNodeFlags fl = DefaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0;
-        WasOpen = ImGui::CollapsingHeader(Text.c_str(), fl);
-        return WasOpen;
+        bool o = ImGui::CollapsingHeader(Text.c_str(), fl);
+        Toggled = Init ? (o != WasOpen) : false;   // v8.13: aç/kapa DEĞİŞTİ — ilk kare yanlış alarm DEĞİL
+        Init = true;
+        WasOpen = o;
+        return o;
     }
     // HER ZAMAN çağrılır (üretim: if (Begin()){çocuklar} End();) — child dengesi
     void End() { if (Wrapped) { ImGui::EndChild(); ImGui::PopStyleVar(); Wrapped = false; } }
@@ -1171,7 +1306,7 @@ struct CollapsingHeader {
 struct TreeNode {
     std::string Text = "Düğüm";  bool DefaultOpen = false;
     float Width = 0;   // >0: düğüm bu genişlikte sınırlanır (child-clip — WYSIWYG)
-    bool Wrapped = false, WasOpen = false;
+    bool Wrapped = false, WasOpen = false, Toggled = false, Init = false;   // v8.13: Toggled olayı
     bool Begin() {
         if (Width > 0) {
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -1179,8 +1314,11 @@ struct TreeNode {
             Wrapped = true;
         }
         ImGuiTreeNodeFlags fl = DefaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0;
-        WasOpen = ImGui::TreeNodeEx(Text.c_str(), fl);
-        return WasOpen;
+        bool o = ImGui::TreeNodeEx(Text.c_str(), fl);
+        Toggled = Init ? (o != WasOpen) : false;   // v8.13: aç/kapa DEĞİŞTİ — ilk kare yanlış alarm DEĞİL
+        Init = true;
+        WasOpen = o;
+        return o;
     }
     // HER ZAMAN çağrılır — TreePop yalnız açıksa (dengeli)
     void End() {
@@ -1193,6 +1331,8 @@ struct TabBar {
     // genişlik VE yükseklik tasarım boyutu. Editör canvas'ı aynı sarmalama.
     std::string Text = "Sekmeler";  ImVec2 Size = ImVec2(0, 0);
     bool BarOk = false;
+    int  Selected = 0;      // v8.13: aktif sekme indeksi (üretim BeginTabItem bloklarında yazılır)
+    bool TabChanged = false;   // v8.13: aktif sekme DEĞİŞTİ (TabChanged olayı — üretimde okunup temizlenir)
     bool Begin() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         ImGui::BeginChild((Text + "_tbw").c_str(), Size, ImGuiChildFlags_None);
@@ -1207,13 +1347,19 @@ struct TabBar {
 };
 struct ModalPopup {
     std::string Text = "Pencere";  bool OpenReq = false;
+    bool WasOpen = false, Opened = false, Closed = false;   // v8.13: Opened/Closed olayları
     void Open() { OpenReq = true; }
     void Close() { OpenReq = false; ImGui::CloseCurrentPopup(); }
     bool Begin() {
         if (OpenReq && !ImGui::IsPopupOpen(Text.c_str()))
             ImGui::OpenPopup(Text.c_str());
         OpenReq = false;
-        return ImGui::BeginPopupModal(Text.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+        bool o = ImGui::BeginPopupModal(Text.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+        // v8.13: açılış/kapanış GEÇİŞLERİ — olaylar üretimde bu bayraklardan çağrılır
+        Opened  = (o && !WasOpen);
+        Closed  = (!o && WasOpen);
+        WasOpen = o;
+        return o;
     }
     void End() { ImGui::EndPopup(); }
     void Draw() {
@@ -1275,12 +1421,24 @@ struct MenuBarWrap {
 };
 struct FontRef {
     std::string Name = "Arial";  float Size = 18;  bool Bold = false;
+    ImFont* Font = nullptr;   // v8.13: yüklenen font (Push/Pop ile kullanılır)
+    // v8.13 (rakip analizin tespiti): Resolve() hiç çağrılmıyordu — FontRef
+    // işlevsizdi. Artık form yapıcısında Load() ile bir kez çağrılır: önce
+    // proje fonts/ klasörü ("fonts/<Ad>.ttf") denenir, olmazsa Ad'in kendisi
+    // (tam yol). Atlas KURULMUŞSA (TexID dolu) yeni font eklenmez — güvenli çık.
     ImFont* Resolve() {
         ImGuiIO& io = ImGui::GetIO();
         ImFontAtlas* atlas = io.Fonts;
-        ImFont* f = atlas ? atlas->AddFontFromFileTTF(Name.c_str(), Size) : nullptr;
-        return f;
+        if (!atlas || atlas->TexID) return Font;   // doku hazır — geç yükleme riskli, dokunma
+        std::string p = "fonts/" + Name + ".ttf";
+        ImFont* f = atlas->AddFontFromFileTTF(p.c_str(), Size);
+        if (!f) f = atlas->AddFontFromFileTTF(Name.c_str(), Size);
+        if (f) Font = f;
+        return Font;
     }
+    void Load() { Resolve(); }              // v8.13: form yapıcısından çağrılır
+    bool Push() { if (!Font) return false; ImGui::PushFont(Font); return true; }
+    void Pop()  { if (Font) ImGui::PopFont(); }
 };
 // —— bileşenler ---------------------------------------------------------------
 struct Timer {

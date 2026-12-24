@@ -1,0 +1,17 @@
+# v8.13 E2E 4/4 — regresyon: snap YOK iken boyutlandırmada ızgara KORUNUR.
+# Uzak hedef (y=100); alt tutamaktan +21: ham 365 → grid 368 → Height=48.
+form 800 600
+add Button 240 300
+add Button 500 100
+set button1 Width 104
+set button1 Height 24
+wait 30
+select button1
+wait 5
+sizehold button1 b 0 21
+wait 40
+snaplines /tmp/v813_4.txt
+release
+wait 25
+save /tmp/v813_4.imgod
+quit

@@ -86,10 +86,27 @@
 //    * snap.h (bu dosya) DEĞİŞMEDİ — Calc/Dirs/Collect mantığı v8.11'deki
 //      gibi; yalnız çağıran taraf (canvas.cpp) düzeltildi.
 //
+//  v8.13 — BOYUTLANDIRMA HİZALAMASI (kullanıcı: "nesneyi büyütürken de
+//    küçültürken de hizalayabileyim — yan yana duran 2 buton var, alt kenardan
+//    büyütürken yanındaki butonun hizasına hizalanabilsin; aynı şekilde
+//    küçültürken de; yalnız alt/alt-çapraz değil TÜM kenar ve köşelerde
+//    olabilmeli"):
+//    * CalcResize(): hareketli TUTAMAÇ KENARI, hedeflerin aynı eksendeki ÜÇ
+//      hattına (min kenar / merkez / max kenar) yapışabilir — alt kenardan
+//      büyütürken komşunun ALT kenarına (aynı hiza), ÜST kenarına (üstüste
+//      dizilim) VE merkez hattına (ortalamaya) hizalanır. Sabit kenar aday
+//      DEĞİLDİR (yalnız hareketli kenar hizalanır).
+//    * Beraberlikte öncelik: (1) sürükleme yönünü ÇEKEN aday, (2) AYNI kenar
+//      > KARŞI kenar > merkez (RKindPrio), (3) form hedefi önce.
+//    * canvas.cpp ApplyHandle: ham kenarlar → CalcResize → hizalanan eksende
+//      grid EZİLİR (v8.12 kuralı), hizalanmayan eksende grid yuvarlaması.
+//      ALT basılıyken kapalı (VS); kılavuz çizgisi hareketli kenarın
+//      hizalandığı hatta çizilir (merkez hattı → turuncu yuvası).
+//
 //  Başlıksız/bağımlılıksız saf fonksiyon → tests/test_v88_logic.cpp,
 //  tests/test_v89_logic.cpp, tests/test_v810_logic.cpp,
-//  tests/test_v811_logic.cpp ve tests/test_v812_logic.cpp birim testlerinde
-//  doğrudan kullanılır.
+//  tests/test_v811_logic.cpp, tests/test_v812_logic.cpp ve
+//  tests/test_v813_logic.cpp birim testlerinde doğrudan kullanılır.
 // ============================================================================
 #pragma once
 
@@ -351,6 +368,117 @@ inline void Collect(const Rect& g, const Rect* tg, int n, float formW, float for
     // eş boyut baskısı: iki kenar hattı da çiziliyken merkez hattı gürültüdür
     if (outGx.e[0].active && outGx.e[2].active) outGx.e[1].active = false;
     if (outGy.e[0].active && outGy.e[2].active) outGy.e[1].active = false;
+}
+
+// ----------------------------------------------------------------------------
+// v8.13 — BOYUTLANDIRMA HİZALAMASI: hareketli tutamaç kenarı hedef hatlarına
+//   yapışır. dxL/dxR/dyT/dyB → İLGİLİ HAREKETLİ KENARA eklenir (sabit kenar
+//   ASLA itilmez); sxL/... → o kenar hizalandı (çağıran o eksende grid'i EZER).
+// ----------------------------------------------------------------------------
+struct ResizeResult {
+    float dxL = 0, dxR = 0, dyT = 0, dyB = 0;               // hareketli kenar düzeltmeleri
+    bool  sxL = false, sxR = false, syT = false, syB = false; // kenar hizalandı mı
+    Guide gx, gy;                                            // kılavuz çizgileri
+    int   gxKind = 0, gyKind = 0;                            // hedef HAT türü → renk yuvası
+};
+
+namespace detail {
+
+    // boyutlandırmada hedef hattı önceliği: AYNI kenar > KARŞI kenar > merkez
+    //   alt kenardan büyütürken komşunun ALT'ı (aynı) → ÜST'ü (üstüste dizilim)
+    //   → merkezi (ortalamaya) sırasıyla önceliklidir.
+    inline int RKindPrio(int myKind, int tKind) {
+        if (myKind == tKind) return 0;
+        if (myKind + tKind == 2) return 1;   // 0↔2: min↔max (alt↔üst, sol↔sağ)
+        return 2;                            // merkez
+    }
+
+    // Offer'ın boyutlandırma ikizi — beraberlikte:
+    //   (1) yön: sürükleme yönünü ÇEKEN aday geri çekeni ezer (v8.11 ruhu)
+    //   (2) RKindPrio: aynı kenar > karşı kenar > merkez
+    //   (3) form hedefi önce
+    inline void OfferR(Cand& best, float gEdge, float tEdge, float threshold,
+                       int tKind, bool form, const Rect& t, int myKind, int dir) {
+        float d = tEdge - gEdge;
+        float ad = AbsF(d);
+        if (ad > threshold) return;
+        if (!best.ok) { best.ok = true; best.d = d; best.line = tEdge; best.kind = tKind; best.form = form; best.t = t; return; }
+        float bad = AbsF(best.d);
+        if (ad < bad - 0.01f) { best.ok = true; best.d = d; best.line = tEdge; best.kind = tKind; best.form = form; best.t = t; return; }
+        if (ad < bad + 0.01f) {
+            bool cAhead = PullsWithDir(d, dir);
+            bool bAhead = PullsWithDir(best.d, dir);
+            bool take = false;
+            if (cAhead != bAhead) take = cAhead;
+            else {
+                int pn = RKindPrio(myKind, tKind), po = RKindPrio(myKind, best.kind);
+                take = (pn < po) || (pn == po && form && !best.form);
+            }
+            if (take) { best.ok = true; best.d = d; best.line = tEdge; best.kind = tKind; best.form = form; best.t = t; }
+        }
+    }
+
+} // namespace detail
+
+// g: SÜRÜKLENEN (ham, grid'siz) grup dikdörtgeni — form-göreli
+// mvL/mvT/mvR/mvB: tutamaç bu kenarı hareket ettiriyor mu (0=TL,1=T,2=TR,3=R,
+//   4=BR,5=B,6=BL,7=L; köşeler iki eksen)
+inline ResizeResult CalcResize(const Rect& g, bool mvL, bool mvT, bool mvR, bool mvB,
+                               const Rect* tg, int n, float formW, float formH,
+                               float threshold = 6.0f, int dirX = 0, int dirY = 0) {
+    ResizeResult r;
+    // ---- X ekseni: hareketli SOL ya da SAĞ kenar ----
+    if (mvL || mvR) {
+        int   myKind = mvR ? 2 : 0;
+        float myEdge = mvR ? g.r : g.l;
+        detail::Cand best;
+        for (int i = -1; i < n; ++i) {                   // -1: form pseudo-hedefi
+            const Rect* t; Rect form;
+            if (i < 0) {
+                if (formW <= 0 || formH <= 0) continue;
+                form.l = 0; form.t = 0; form.r = formW; form.b = formH;
+                t = &form;
+            } else t = &tg[i];
+            const bool  isForm = (i < 0);
+            const float tCx = (t->l + t->r) * 0.5f;
+            // hareketli kenar ↔ hedefin ÜÇ hattı (sol / merkez / sağ)
+            detail::OfferR(best, myEdge, t->l, threshold, 0, isForm, *t, myKind, dirX);
+            detail::OfferR(best, myEdge, tCx, threshold, 1, isForm, *t, myKind, dirX);
+            detail::OfferR(best, myEdge, t->r, threshold, 2, isForm, *t, myKind, dirX);
+        }
+        if (best.ok) {
+            if (mvR) { r.sxR = true; r.dxR = best.d; }
+            else     { r.sxL = true; r.dxL = best.d; }
+            detail::ExtendGuide(r.gx, best.line, g, best, tg, n, true, formH);
+            r.gxKind = best.kind;
+        }
+    }
+    // ---- Y ekseni: hareketli ÜST ya da ALT kenar ----
+    if (mvT || mvB) {
+        int   myKind = mvB ? 2 : 0;
+        float myEdge = mvB ? g.b : g.t;
+        detail::Cand best;
+        for (int i = -1; i < n; ++i) {
+            const Rect* t; Rect form;
+            if (i < 0) {
+                if (formW <= 0 || formH <= 0) continue;
+                form.l = 0; form.t = 0; form.r = formW; form.b = formH;
+                t = &form;
+            } else t = &tg[i];
+            const bool  isForm = (i < 0);
+            const float tCy = (t->t + t->b) * 0.5f;
+            detail::OfferR(best, myEdge, t->t, threshold, 0, isForm, *t, myKind, dirY);
+            detail::OfferR(best, myEdge, tCy, threshold, 1, isForm, *t, myKind, dirY);
+            detail::OfferR(best, myEdge, t->b, threshold, 2, isForm, *t, myKind, dirY);
+        }
+        if (best.ok) {
+            if (mvB) { r.syB = true; r.dyB = best.d; }
+            else     { r.syT = true; r.dyT = best.d; }
+            detail::ExtendGuide(r.gy, best.line, g, best, tg, n, false, formW);
+            r.gyKind = best.kind;
+        }
+    }
+    return r;
 }
 
 } // namespace snap

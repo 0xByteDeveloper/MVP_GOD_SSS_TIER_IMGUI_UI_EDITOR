@@ -1,0 +1,19 @@
+# v8.13 E2E 3/4 — SAĞ kenardan büyütme → komşunun SOL hattına bitişik:
+# ham sağ 369 (+25) → hedef sol 369 (d=0) → Width=129 (grid 128 verirdi).
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 104
+set button1 Height 24
+set button2 Width 120
+set button2 Height 32
+wait 30
+select button1
+wait 5
+sizehold button1 r 25 0
+wait 40
+snaplines /tmp/v813_3.txt
+release
+wait 25
+save /tmp/v813_3.imgod
+quit

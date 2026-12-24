@@ -63,6 +63,9 @@ static int  s_formHandle = -1;
 // nesnede üst+alt (sol+sağ) çizgilerin İKİSİ de görünür; merkez hattı ayrı
 // renktedir (label↔button metin aynı hattı).
 static snap::GuideSet s_snapGXs, s_snapGYs;   // dikey (x hizalı) / yatay (y hizalı)
+// v8.13 — boyutlandırma kılavuzları: ApplyHandle doldurur; (e) bölümü
+// s_snap*'ı sıfırladıktan SONRA buradan kopyalanır (çizim döngüsü ortak).
+static snap::GuideSet s_rzGXs, s_rzGYs;
 
 // ---------------------------------------------------------------------------
 //  v7.9 — ALT-TAB IŞINLANMA DÜZELTMESİ
@@ -819,22 +822,88 @@ static unsigned HandleMaskOf(const Ctrl* c) {
 }
 #define FORM_HANDLE_MASK ((1u<<2)|(1u<<3)|(1u<<4)|(1u<<5)|(1u<<6))  // form: sağ/alt büyütme
 // sürükleme sırasında uygulanacak tutamaç (nesne form-göreli)
+// v8.13 — BOYUTLANDIRMA HİZALAMASI (kullanıcı: "büyütürken/küçültürken de
+// hizalayabileyim — yan yana 2 buton, alt kenardan büyütürken yanındaki
+// butonun hizasına hizalanabilsin; TÜM kenar/köşelerde olsun"):
+//   1) HAM kenarlar (grid'siz) uygulanır (min kırpması dahil)
+//   2) hareketli kenar/lar snap::CalcResize ile hedeflerin üç hattına
+//      (aynı kenar / karşı kenar / merkez) hizalanır — ALT basılıysa kapalı
+//   3) hizalanan eksende grid EZİLİR (v8.12 kuralı), hizalanmayan eksende
+//      klasik grid yuvarlaması (eski davranış birebir korunur)
+//   Sabit kenar ASLA itilmez; kılavuz çizgisi s_rzGXs/s_rzGYs'a yazılır.
 static void ApplyHandle(Ctrl* c, int handle, ImVec2 d) {
     int cap = SizeCapOf(c);
-    int nx = c->x, ny = c->y, nw = s_origW, nh = s_origH;
-    if (handle == 0 || handle == 6 || handle == 7) { nw = s_origW - (int)d.x; nx = s_origX + (int)d.x; }
-    if (handle == 0 || handle == 1 || handle == 2) { nh = s_origH - (int)d.y; ny = s_origY + (int)d.y; }
-    if (handle == 2 || handle == 3 || handle == 4) nw = s_origW + (int)d.x;
-    if (handle == 4 || handle == 5 || handle == 6) nh = s_origH + (int)d.y;
-    // tip farkındalı minimumlar: Separator ince çizgi olabilir (2px); diğer
-    // FULL tiplerde anlamsız küçük kutu engellenir
+    // tutamaç → hareketli kenarlar (ApplyHandle kurallarıyla birebir)
+    const bool mvL = (handle == 0 || handle == 6 || handle == 7);
+    const bool mvT = (handle == 0 || handle == 1 || handle == 2);
+    const bool mvR = (handle == 2 || handle == 3 || handle == 4);
+    const bool mvB = (handle == 4 || handle == 5 || handle == 6);
+    // ---- 1) HAM kenarlar (grid'siz) ----
+    int x1 = s_origX, x2 = s_origX + s_origW;
+    int y1 = s_origY, y2 = s_origY + s_origH;
+    if (mvL) x1 = s_origX + (int)d.x;
+    if (mvT) y1 = s_origY + (int)d.y;
+    if (mvR) x2 = s_origX + s_origW + (int)d.x;
+    if (mvB) y2 = s_origY + s_origH + (int)d.y;
     int minH = (c->type == "Separator") ? 2 : 8;
-    nw = ImMax(nw, cap == SIZECAP_FULL ? 12 : 24);
-    if (cap == SIZECAP_FULL) nh = ImMax(nh, minH);
-    if (g_snapEnabled) {
+    int minW = (cap == SIZECAP_FULL ? 12 : 24);
+    if (cap == SIZECAP_FULL) {
+        if (x2 - x1 < minW) { if (mvL) x1 = x2 - minW; else if (mvR) x2 = x1 + minW; }
+        if (y2 - y1 < minH) { if (mvT) y1 = y2 - minH; else if (mvB) y2 = y1 + minH; }
+    } else {
+        if (x2 - x1 < minW) { if (mvL) x1 = x2 - minW; else if (mvR) x2 = x1 + minW; }
+    }
+    // ham değerleri uygula — grup kutusu CtrlAbsPos'tan okunur (v8.12 akışı)
+    c->x = x1; c->y = y1; c->w = x2 - x1; c->h = y2 - y1;
+    s_rzGXs = snap::GuideSet{};  s_rzGYs = snap::GuideSet{};
+    bool snapAxisX = false, snapAxisY = false;
+    // ---- 2) v8.13 boyutlandırma snapline'ları (ALT ile geçici kapalı — VS) ----
+    if (!ImGui::GetIO().KeyAlt && (mvL || mvT || mvR || mvB)) {
+        // HATA DÜZELTİLDİ (v8.13): grup kutusu ÖNCEKİ karenin ÇİZİM boyutundan
+        // (s_hitRects) okunuyordu → snap'li sonuç ile ham sonuç kareler arası
+        // SALINIYORDU (30↔32). Ham kenarlar (x1..y2) BU karenin gerçeğidir.
+        ImVec2 a = CtrlAbsPos(c);                       // az önce ham konuma ayarlandı
+        snap::Rect gr{ a.x, a.y, a.x + (float)(x2 - x1), a.y + (float)(y2 - y1) };
+        // hedefler: KENDİSİ DIŞINDAKİ görünür nesneler (çocuklar dâhil — kap
+        // kenarı çocuğuna hizalanabilir; VS davranışı)
+        std::vector<snap::Rect> tg;
+        for (auto& r : s_hitRects) {
+            if (r.tray || !r.c || r.c == c) continue;
+            ImVec2 emin, emax;
+            if (!EffectiveRect(r, emin, emax)) continue;
+            tg.push_back(snap::Rect{ emin.x - s_formPos.x, emin.y - s_formPos.y,
+                                     emax.x - s_formPos.x, emax.y - s_formPos.y });
+        }
+        int dirX = 0, dirY = 0;
+        snap::Dirs(d.x, d.y, &dirX, &dirY);
+        Model& m = g_model;
+        snap::ResizeResult rr = snap::CalcResize(gr, mvL, mvT, mvR, mvB,
+                                                 tg.data(), (int)tg.size(),
+                                                 (float)m.formW, (float)m.formH, 6.0f,
+                                                 dirX, dirY);
+        int ax1 = x1 + (rr.sxL ? (int)(rr.dxL < 0 ? rr.dxL - 0.5f : rr.dxL + 0.5f) : 0);
+        int ax2 = x2 + (rr.sxR ? (int)(rr.dxR < 0 ? rr.dxR - 0.5f : rr.dxR + 0.5f) : 0);
+        int ay1 = y1 + (rr.syT ? (int)(rr.dyT < 0 ? rr.dyT - 0.5f : rr.dyT + 0.5f) : 0);
+        int ay2 = y2 + (rr.syB ? (int)(rr.dyB < 0 ? rr.dyB - 0.5f : rr.dyB + 0.5f) : 0);
+        // min koruması: snap min'i ihlal ederse o eksen snap'i İPTAL (sabit kenar
+        // asla itilmez, hareketli kenar da minimum altına inmez)
+        if (ax2 - ax1 >= minW) {
+            x1 = ax1; x2 = ax2;
+            if (rr.sxL || rr.sxR) { snapAxisX = true; if (rr.gx.active) s_rzGXs.e[rr.gxKind] = rr.gx; }
+        }
+        if (ay2 - ay1 >= (cap == SIZECAP_FULL ? minH : 1)) {
+            y1 = ay1; y2 = ay2;
+            if (rr.syT || rr.syB) { snapAxisY = true; if (rr.gy.active) s_rzGYs.e[rr.gyKind] = rr.gy; }
+        }
+    }
+    // ---- 3) grid: yalnız hizalanmayan eksenlerde (v8.12 kuralı) ----
+    int nx = x1, ny = y1, nw = x2 - x1, nh = y2 - y1;
+    if (g_snapEnabled && !snapAxisX) {
         nx = (nx + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE;
-        ny = (ny + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE;
         nw = (nw + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE;
+    }
+    if (g_snapEnabled && !snapAxisY) {
+        ny = (ny + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE;
         nh = (nh + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE;
     }
     c->x = nx; c->y = ny; c->w = nw; c->h = nh;
@@ -1403,6 +1472,12 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
                           (float)m.formW, (float)m.formH, 0.75f,
                           s_snapGXs, s_snapGYs);
         }
+    }
+    // v8.13 — BOYUTLANDIRMA KILAVUZLARI: (e) bölümü s_snap*'ı sıfırlar; resize
+    // sürerken ApplyHandle'ın doldurduğu s_rz*'lar burada YERLEŞTİRİLİR —
+    // çizim döngüsü ortak (merkez hattı → turuncu yuvası, kenarlar → mavi).
+    if (s_dragHandle >= 0 && mpOk && ImGui::IsMouseDown(0)) {
+        s_snapGXs = s_rzGXs;  s_snapGYs = s_rzGYs;
     }
 
     // --- (f) SAĞ TIK: bağlam menüsü (M2God/VS tarzı — nesne üstünde

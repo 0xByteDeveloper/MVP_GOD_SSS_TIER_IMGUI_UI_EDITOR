@@ -103,6 +103,10 @@ void Catalog::LoadBuiltin() {
     { ElementDef d; d.name = "RadioButton"; d.cppApi = "ImGui::RadioButton"; d.kind = "control"; d.catTr = "Ortak";
       d.defaultEvent = "Click"; d.defW = 0; d.defH = 0;
       d.props = { P("Text","string","Görünüm","Seçim"), P("Active","bool","Veri","False") };
+      // v8.13 — RadioGroup (rakip analiz: "ortak RadioGroup mantığı yok; birini
+      // seçince diğerleri WinForms'taki gibi pasifleşmiyordu"). Aynı Group
+      // değerini paylaşan radyolardan YALNIZ BİRİ seçili kalır; boş = bağımsız.
+      d.props.push_back(P("Group","string","Davranış","","","Aynı grubu paylaşan radyolardan yalnız BİRİ seçili kalır (boş = bağımsız)"));
       AddTextColors(d.props);
       d.props.push_back(P("FrameBgColor","color","Renk","","","Radyo zemini"));
       d.props.push_back(P("FrameHoverColor","color","Renk","","","Üzerindeyken zemin"));

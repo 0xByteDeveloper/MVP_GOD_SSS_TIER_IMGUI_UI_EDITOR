@@ -1,0 +1,17 @@
+# v8.13 KANIT — sağ kenardan büyütme: komşunun SOL hattına bitişik (dikey çizgi).
+# Komşu çaprazda (369,380): kılavuz çizgisi x=369'da iki düğmeyi de kapsar ve
+# fare boş alanda kalır → çizgi NET görünür (bitişikte çizgi komşu kenarıyla
+# üst üste biner — kanıt netliği için komşu kaydırıldı).
+form 800 600
+add Button 240 320
+add Button 369 380
+set button1 Width 104
+set button1 Height 24
+set button2 Width 120
+set button2 Height 32
+wait 30
+select button1
+wait 5
+sizehold button1 r 25 0
+wait 800
+quit
