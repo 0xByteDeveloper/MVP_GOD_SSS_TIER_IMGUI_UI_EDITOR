@@ -40,8 +40,9 @@ extern GenSettings g_settings;
 bool EmitProject(const std::string& folder);
 
 // tek form için <Ad>.cpp gövdesi (testler için de kullanılır)
-std::string EmitFormCpp(const std::string& formName, const Model& m);
-std::string EmitFormH(const std::string& formName, const Model& m);
+// prev != NULL ise eski dosyadaki işleyici GÖVDELERİ korunur (senkron birleşimi)
+std::string EmitFormCpp(const std::string& formName, const Model& m, const struct PrevCode* prev = nullptr);
+std::string EmitFormH(const std::string& formName, const Model& m, const PrevCode* prev = nullptr);
 std::string EmitGlobalH();          // IGOD SDK (wrapper + tema + timer + form runtime)
 std::string EmitMainCpp();          // wWinMain + backend init + form döngüsü
 std::string EmitSln(const std::string& projectName);
@@ -54,5 +55,26 @@ bool CopyImGuiSdk(const std::string& destRoot);
 
 // handler adı: "button1" + "Click" → "button1_Click"
 std::string HandlerOf(const std::string& obj, const std::string& ev);
+
+// ---------------------------------------------------------------------------
+//  v7.1 — SENKRON BİRLEŞİMESİ (M2GOD:HANDLERS "gövde korunur" davranışı):
+//  yeniden üretim, kullanıcının işleyici gövdelerine ASLA DOKUNMAZ.
+// ---------------------------------------------------------------------------
+struct PrevCode {
+    std::map<std::string, std::string> handlerBodies; // "button1_Click" → tam işlev metni
+    std::string onLoadBody;                           // OnLoad gövdesi (boş = yok)
+    bool loaded = false;
+};
+
+// eski <Form>.cpp metninden işleyici gövdelerini ayıkla (Render hariç)
+void ExtractPrevCode(const std::string& formCppText, PrevCode& out);
+
+// <Form>.cpp metninde "void <Form>::<handler>()" satırını bul (1 tabanlı; 0 = yok)
+int FindHandlerLine(const std::string& formCppText, const std::string& formName,
+                    const std::string& handler);
+
+// içerik farklıysa yazar, aynıysa DOKUNMAZ (VS gereksiz dosya yeniden
+// yükleme sormasın diye — senkron kareleri sessiz geçer)
+bool WriteFileIfDifferent(const std::string& path, const std::string& data);
 
 } // namespace codegen

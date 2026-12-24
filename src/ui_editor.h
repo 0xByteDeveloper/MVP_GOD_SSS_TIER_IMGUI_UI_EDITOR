@@ -25,6 +25,12 @@ void SetPendingOpen(const std::string& projectPath);
 bool ToolbarButton(const char* label, const char* desc, bool enabled = true);
 void StatusUpdate(const std::string& s);
 
+// v7.1 — çift tık akışı (canvas + olay paneli): işleyiciyi garantile, projeye
+// senkronla, VS'de <Form>.cpp'nin <nesne>_<Olay> satırına git (M2God davranışı)
+void OnWidgetDoubleClick(Ctrl* c);
+void OnFormDoubleClick();
+void GotoEventHandler(const std::string& objName, const std::string& evName, bool isForm);
+
 // native dosya diyalogları
 std::string OpenDlg(const char* title, const char* filter);
 std::string SaveDlg(const char* title, const char* filter, const char* defExt);

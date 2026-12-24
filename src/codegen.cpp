@@ -23,6 +23,71 @@ std::string HandlerOf(const std::string& obj, const std::string& ev) {
 }
 
 // ---------------------------------------------------------------------------
+//  v7.1 — SENKRON: eski <Form>.cpp'den işleyici gövdelerini ayıkla.
+//  Biçim (üreticinin kendi yazdığı — kullanıcı gövdeyi doldurur):
+//      void Form1::button1_Click() {
+//          ...kullanıcı kodu...
+//      }
+//  Render() İSTİSNADIR (editör bloğu — daima yeniden üretilir).
+// ---------------------------------------------------------------------------
+void ExtractPrevCode(const std::string& formCppText, PrevCode& out) {
+    out.handlerBodies.clear();
+    out.onLoadBody.clear();
+    out.loaded = true;
+    std::istringstream in(formCppText);
+    std::string line, key, buf;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // VS CRLF dayanımı
+        if (key.empty()) {
+            // başlangıç: "void <Sınıf>::<işlev>() {" (tek satır imza)
+            if (line.rfind("void ", 0) == 0) {
+                size_t cc = line.find("::");
+                size_t pa = line.find('(');
+                if (cc != std::string::npos && pa != std::string::npos && cc < pa) {
+                    std::string fn = line.substr(cc + 2, pa - cc - 2);
+                    std::string rest = line.substr(pa);
+                    if (!fn.empty() && fn != "Render" && fn.find(' ') == std::string::npos &&
+                        rest.find(") {") != std::string::npos) {
+                        key = (fn == "OnLoad") ? "\x01" : fn;
+                        buf = line + "\n";
+                    }
+                }
+            }
+        } else {
+            buf += line + "\n";
+            if (line == "}") {          // sütun-0 kapanış = işlev bitti
+                if (key == "\x01") out.onLoadBody = buf;
+                else out.handlerBodies[key] = buf;
+                key.clear(); buf.clear();
+            }
+        }
+    }
+}
+
+// <Form>.cpp metninde "void <Form>::<handler>()" satırı (1 tabanlı; 0 = yok)
+int FindHandlerLine(const std::string& formCppText, const std::string& formName,
+                    const std::string& handler) {
+    std::string sig = "void " + formName + "::" + handler + "()";
+    std::istringstream in(formCppText);
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        n++;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind(sig, 0) == 0) return n;
+    }
+    return 0;
+}
+
+// içerik farklıysa yaz — aynıysa dosyaya DOKUNMA (zaman damgası korunur,
+// VS açık belge için "yeniden yüklensin mi" sormaz)
+bool WriteFileIfDifferent(const std::string& path, const std::string& data) {
+    std::string old;
+    if (ReadFileTextA(path, old) && old == data) return true;
+    return WriteFileTextA(path, data);
+}
+
+// ---------------------------------------------------------------------------
 //  yardımcılar
 static std::string NumOf(const Ctrl* c, const char* k, const char* def) {
     auto it = c->props.find(k);
@@ -464,7 +529,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
 
 // ---------------------------------------------------------------------------
 //  Form.cpp / Form.h üretimi
-std::string EmitFormCpp(const std::string& formName, const Model& m) {
+std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevCode* prev) {
     EmitCtx ctx;
     ctx.m = &m;
     std::string title = m.formProps.count("Text") ? m.formProps.at("Text") : formName;
@@ -472,7 +537,8 @@ std::string EmitFormCpp(const std::string& formName, const Model& m) {
 
     std::ostringstream o;
     o << "// " << formName << ".cpp — IMGUI_GOD_SSSTIER editöründen ÜRETİLDİ\n";
-    o << "// Değişiklikleri USER bölgelerine yazın; editör üretim bloklarını yeniler.\n";
+    o << "// SENKRON: Render() editör tarafından yeniden üretilir; işleyici\n";
+    o << "// gövdeleri (aşağıda) SİZİNDİR — editör asla üzerine yazmaz.\n";
     o << "#include \"" << formName << ".h\"\n\n";
     o << "//== IMGOD:INIT-BEGIN (editör üretimi — elle değiştirmeyin)\n";
     o << "void " << formName << "::Render() {\n";
@@ -508,7 +574,7 @@ std::string EmitFormCpp(const std::string& formName, const Model& m) {
     if (_nStyleCol > 0) o << "    ImGui::PopStyleColor(" << _nStyleCol << ");\n";
     o << "}\n";
     o << "//== IMGOD:INIT-END\n\n";
-    // olay işleyicileri
+    // olay işleyicileri — v7.1: eski dosyada gövde VARSA olduğu gibi korunur
     o << "//== IMGOD:HANDLERS-BEGIN\n";
     std::set<std::string> emitted;
     for (Ctrl* c : m.ctrls) {
@@ -518,16 +584,35 @@ std::string EmitFormCpp(const std::string& formName, const Model& m) {
             auto it = c->events.find(ev.name);
             std::string h = it != c->events.end() && !it->second.empty() ? it->second : HandlerOf(c->name, ev.name);
             if (!emitted.insert(h).second) continue;
-            o << "void " << formName << "::" << h << "() {\n";
-            o << "    // TODO: " << c->name << " → " << ev.name << " (" << ev.desc << ") — kodunuzu yazın\n";
-            o << "}\n\n";
+            bool hasPrev = prev && prev->handlerBodies.count(h) > 0;
+            if (hasPrev) {
+                o << prev->handlerBodies.find(h)->second << "\n";   // kullanıcının gövdesi — DOKUNMA
+            } else {
+                o << "void " << formName << "::" << h << "() {\n";
+                o << "    // TODO: " << c->name << " → " << ev.name << " (" << ev.desc << ") — kodunuzu yazın\n";
+                o << "}\n\n";
+            }
         }
     }
     // form olayları (Load)
     for (auto& kv : m.formEvents) {
         std::string h = kv.second.empty() ? HandlerOf(formName, kv.first) : kv.second;
         if (!emitted.insert(h).second) continue;
-        o << "void " << formName << "::" << h << "() {\n    // TODO: form " << kv.first << " olayı\n}\n\n";
+        if (prev && prev->handlerBodies.count(h)) {
+            o << prev->handlerBodies.find(h)->second << "\n";
+        } else {
+            o << "void " << formName << "::" << h << "() {\n    // TODO: form " << kv.first << " olayı\n}\n\n";
+        }
+    }
+    // yetim gövdeler: tasarımdan silinmiş nesnenin işleyicisi — M2God gibi
+    // gövde KORUNUR ve AKTİF kalır (prototipi Form.h'ye de eklenir → derlenir;
+    // kod kaybı yok, istenirse elle silinir)
+    if (prev) {
+        for (auto& kv : prev->handlerBodies) {
+            if (emitted.count(kv.first)) continue;
+            o << "// (nesne tasarımdan silindi — gövde korundu: " << kv.first << ")\n";
+            o << kv.second << "\n";
+        }
     }
     o << "//== IMGOD:HANDLERS-END\n\n";
     // yapıcı: timer kayıtları + child içerik senkronları
@@ -535,11 +620,14 @@ std::string EmitFormCpp(const std::string& formName, const Model& m) {
     o << ctx.initlist.str();
     o << "}\n";
     o << formName << "::~" << formName << "() {}\n";
-    o << "void " << formName << "::OnLoad() {\n    // TODO: form yüklendiğinde çalışacak kod\n}\n";
+    if (prev && !prev->onLoadBody.empty())
+        o << prev->onLoadBody;            // kullanıcının OnLoad gövdesi — korunur
+    else
+        o << "void " << formName << "::OnLoad() {\n    // TODO: form yüklendiğinde çalışacak kod\n}\n";
     return o.str();
 }
 
-std::string EmitFormH(const std::string& formName, const Model& m) {
+std::string EmitFormH(const std::string& formName, const Model& m, const PrevCode* prev) {
     EmitCtx ctx;
     ctx.m = &m;
     // decls için tipler (render üretmeden decl toplamak için)
@@ -573,6 +661,14 @@ std::string EmitFormH(const std::string& formName, const Model& m) {
     for (auto& kv : m.formEvents) {
         std::string h = kv.second.empty() ? HandlerOf(formName, kv.first) : kv.second;
         if (emitted.insert(h).second) o << "    void " << h << "();   // form olayı: " << kv.first << "\n";
+    }
+    // v7.1 — yetim işleyici prototipleri (nesne silinse de gövde derlensin)
+    if (prev) {
+        for (auto& kv : prev->handlerBodies) {
+            if (emitted.count(kv.first)) continue;
+            o << "    void " << kv.first << "();   // (silinmiş nesneden kalan — gövde korundu)\n";
+            emitted.insert(kv.first);
+        }
     }
     o << "    void OnLoad() override;\n";
     o << "    " << formName << "();\n";
@@ -1958,51 +2054,82 @@ bool EmitProject(const std::string& folder) {
     }
 
 
-    // Global.h
-    if (!WriteFileTextA(JoinPathA(projDir, "Global.h"), EmitGlobalH())) return false;
+    // Global.h — içerik aynıysa dokunma (write-if-different)
+    if (!WriteFileIfDifferent(JoinPathA(projDir, "Global.h"), EmitGlobalH())) return false;
     // main.cpp (v7 SDK modu: imgui/backends/... → doğrudan backend başlığı)
+    // v7.1 SENKRON: imza (motor+tema+form listesi) DEĞİŞMEDİYSE mevcut dosya
+    // korunur — kullanıcının main.cpp'e yazdığı kod kaybolmaz.
     {
+        // yeni içerik + ikincil form eklemeleri
         std::string mc = EmitMainCpp();
         if (g_settings.useSdk && !SdkRootNow().empty()) {
             for (size_t p2 = 0; (p2 = mc.find("imgui/backends/imgui_impl_", p2)) != std::string::npos; )
                 mc.replace(p2, strlen("imgui/backends/"), "");
         }
-        if (!WriteFileTextA(JoinPathA(projDir, "main.cpp"), mc)) return false;
-    }
-    // formlar
-    for (auto& f : forms::All()) {
-        if (!WriteFileTextA(JoinPathA(projDir, f.name + ".cpp"), EmitFormCpp(f.name, f.model))) return false;
-        if (!WriteFileTextA(JoinPathA(projDir, f.name + ".h"), EmitFormH(f.name, f.model))) return false;
-    }
-    // ikincil formlar için başlatma: main.cpp'e ekleme (FormN.h include + Show çağrısı açıklaması)
-    if (forms::Count() > 1) {
-        std::string mainTxt;
-        ReadFileTextA(JoinPathA(projDir, "main.cpp"), mainTxt);
-        std::string incs, decls, regs;
-        for (size_t i = 1; i < forms::Count(); i++) {
-            auto& f = *forms::At(i);
-            incs += "#include \"" + f.name + ".h\"\n";
-            decls += "    " + f.name + " " + LowerFirst(f.name) + ";\n";
-            regs += "    app.Register(&" + LowerFirst(f.name) + ");\n";
+        if (forms::Count() > 1) {
+            std::string incs, decls, regs;
+            for (size_t i = 1; i < forms::Count(); i++) {
+                auto& f = *forms::At(i);
+                incs += "#include \"" + f.name + ".h\"\n";
+                decls += "    " + f.name + " " + LowerFirst(f.name) + ";\n";
+                regs += "    app.Register(&" + LowerFirst(f.name) + ");\n";
+            }
+            size_t p = mc.find("#include \"Form1.h\"");
+            if (p != std::string::npos) mc.insert(p, incs);
+            p = mc.find("    IGOD::App app;");
+            if (p != std::string::npos) mc.insert(p + strlen("    IGOD::App app;"), "\n" + decls + regs +
+                "    // ikincil formları açmak için: " + LowerFirst(forms::At(1)->name) + ".Show();");
         }
-        // include'ları Global.h'den sonra ekle
-        size_t p = mainTxt.find("#include \"Form1.h\"");
-        if (p != std::string::npos) mainTxt.insert(p, incs);
-        p = mainTxt.find("    IGOD::App app;");
-        if (p != std::string::npos) mainTxt.insert(p + strlen("    IGOD::App app;"), "\n" + decls + regs +
-            "    // ikincil formları açmak için: " + LowerFirst(forms::At(1)->name) + ".Show();");
-        WriteFileTextA(JoinPathA(projDir, "main.cpp"), mainTxt);
+        // imza satırı hesapla + başa göm
+        std::string sig = "//== IMGOD:MAIN-SIG ";
+        sig += "backend=" + std::to_string(g_settings.backend);
+        sig += " theme=" + std::to_string(g_settings.themeId);
+        sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
+        sig += " vs=" + std::to_string(g_settings.vsYear);
+        sig += " forms=";
+        for (size_t i = 0; i < forms::Count(); i++)
+            sig += (i ? "," : "") + forms::At(i)->name;
+        std::string mainPath = JoinPathA(projDir, "main.cpp");
+        std::string old;
+        bool keep = false;
+        if (ReadFileTextA(mainPath, old)) {
+            size_t sp = old.find("//== IMGOD:MAIN-SIG ");
+            if (sp != std::string::npos) {
+                size_t e = old.find('\n', sp);
+                std::string oldSig = old.substr(sp, e == std::string::npos ? std::string::npos : e - sp);
+                // eski dosyadaki imza → karşılaştır (satır sonu temizlenmiş)
+                std::string cleanOld = oldSig;
+                while (!cleanOld.empty() && (cleanOld.back() == '\r' || cleanOld.back() == ' ')) cleanOld.pop_back();
+                keep = (cleanOld == sig);
+            }
+        }
+        if (!keep) {
+            mc = sig + "\n" + mc;
+            if (!WriteFileTextA(mainPath, mc)) return false;
+        }
     }
-    // .sln + .vcxproj + .filters (v7)
+    // formlar — v7.1: eski .cpp'deki işleyici gövdeleri KORUNARAK yeniden üretilir
+    for (auto& f : forms::All()) {
+        std::string cppPath = JoinPathA(projDir, f.name + ".cpp");
+        PrevCode prev;
+        {
+            std::string old;
+            if (ReadFileTextA(cppPath, old)) ExtractPrevCode(old, prev);
+        }
+        if (!WriteFileIfDifferent(cppPath, EmitFormCpp(f.name, f.model, prev.loaded ? &prev : nullptr))) return false;
+        if (!WriteFileIfDifferent(JoinPathA(projDir, f.name + ".h"),
+                                  EmitFormH(f.name, f.model, prev.loaded ? &prev : nullptr))) return false;
+    }
+    // .sln + .vcxproj + .filters (v7) — write-if-different
     if (g_settings.genVS2019) {
-        if (!WriteFileTextA(JoinPathA(folder, pn + ".sln"), EmitSln(pn))) return false;
-        if (!WriteFileTextA(JoinPathA(projDir, pn + ".vcxproj"), EmitVcxproj(pn))) return false;
-        WriteFileTextA(JoinPathA(projDir, pn + ".vcxproj.filters"), EmitVcxprojFilters(pn));
+        if (!WriteFileIfDifferent(JoinPathA(folder, pn + ".sln"), EmitSln(pn))) return false;
+        if (!WriteFileIfDifferent(JoinPathA(projDir, pn + ".vcxproj"), EmitVcxproj(pn))) return false;
+        WriteFileIfDifferent(JoinPathA(projDir, pn + ".vcxproj.filters"), EmitVcxprojFilters(pn));
     }
     // mingw betiği
     if (g_settings.genMinGW) {
         std::string sh = EmitMingwScript(pn);
-        WriteFileTextA(JoinPathA(projDir, "build_mingw.sh"), sh);
+        WriteFileIfDifferent(JoinPathA(projDir, "build_mingw.sh"), sh);
     }
     // README
     std::string rd = "# " + pn + " — IMGUI_GOD_SSSTIER üretimi\n\n";
@@ -2022,7 +2149,9 @@ bool EmitProject(const std::string& folder) {
     rd += "Formlar: ";
     for (auto& f : forms::All()) rd += f.name + " ";
     rd += "\n";
-    WriteFileTextA(JoinPathA(projDir, "README.md"), rd);
+    rd += "SENKRON: editördeki her değişiklik otomatik bu klasöre yazılır (Render blokları\n";
+    rd += "güncellenir, işleyici gövdeleriniz korunur). Çift tık = VS'de işleyiciye gider.\n";
+    WriteFileIfDifferent(JoinPathA(projDir, "README.md"), rd);
     return true;
 }
 

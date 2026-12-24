@@ -98,7 +98,7 @@ static const char* CatName(const std::string& c) {
 
 // ---------------------------------------------------------------------------
 //  olay satırı
-static void EventRow(const EventDef& ev, std::string* handler, const char* objName) {
+static void EventRow(const EventDef& ev, std::string* handler, const char* objName, bool isForm = false) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(ev.name.c_str());
@@ -108,10 +108,13 @@ static void EventRow(const EventDef& ev, std::string* handler, const char* objNa
     snprintf(buf, sizeof buf, "%s", handler->c_str());
     ImGui::PushID(ev.name.c_str());
     if (ImGui::InputText("##h", buf, sizeof buf)) *handler = buf;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("\303\207ift t\304\261kla: i\305\237leyici \303\274ret");
+    // v7.1 — çift tık: işleyiciyi ÜRET + senkronla + VS'de satırına GİT
+    // (M2GodWin32 Faz 2.30: "çift tıkla → button1_Click'e götür")
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("\303\207ift t\304\261kla: i\305\237leyiciyi \303\274ret + VS'de sat\304\261r\304\261na git");
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
         if (handler->empty()) *handler = HandlerOf(objName, ev.name);
-        ui_editor::StatusUpdate("Olay: " + *handler + " — kod \303\274retiminde i\305\237leyici olu\305\237turulur");
+        g_modelDirty = true;
+        GotoEventHandler(objName, ev.name, isForm);
     }
     ImGui::PopID();
 }
@@ -390,8 +393,11 @@ void DrawPropsPanel(ImVec2 min, ImVec2 max) {
                     ImGui::PushID("fload");
                     if (ImGui::InputText("##fh", buf, sizeof buf)) m.formEvents["Load"] = buf;
                     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
-                        if (m.formEvents["Load"].empty())
-                            m.formEvents["Load"] = HandlerOf(m.formProps.count("Name") ? m.formProps["Name"] : "Form1", "Load");
+                        // v7.1 — form Load: üret + senkronla + VS'de satırına git
+                        std::string fn = m.formProps.count("Name") ? m.formProps["Name"] : "Form1";
+                        if (m.formEvents["Load"].empty()) m.formEvents["Load"] = HandlerOf(fn, "Load");
+                        g_modelDirty = true;
+                        GotoEventHandler(fn, "Load", true);
                     }
                     ImGui::PopID();
                     EndPropTable();

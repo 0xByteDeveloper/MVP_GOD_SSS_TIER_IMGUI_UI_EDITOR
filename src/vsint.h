@@ -64,4 +64,16 @@ std::string FindDevenvByYear(int year);
 bool LaunchSolutionInVS(const std::string& slnPath, int yearWanted,
                         std::string* vsUsed = nullptr, std::string* err = nullptr);
 
+// ---------------------------------------------------------------------------
+//  v7.1 — ÇİFT TIK AKIŞI (M2God Faz 2.30 "EnsureHandlerAndGoto" davranışı):
+//  dosyayı VS'de AÇ ve satıra GİT (ör. Form1.cpp → button1_Click gövdesi).
+//    1) ROT'ta çözümü açık DTE bulunur → belge zaten açıksa etkinleştirilir,
+//       değilse ItemOperations.OpenFile → ExecuteCommand("Edit.GoTo", satır)
+//    2) DTE yoksa: devenv /edit <dosya> + Ctrl+G <satır> Enter (tuş enjeksiyonu)
+//    3) VS hiç çalışmıyorsa: önce çözüm VS'de AÇILIR (kısa bekleme + tekrar DTE)
+//  status: insan-okur sonuç ("VS: Form1.cpp satır 42 → button1_Click")
+// ---------------------------------------------------------------------------
+bool GotoFileLine(const std::string& slnPath, const std::string& filePath, int line,
+                  std::string* status = nullptr);
+
 } // namespace vsint

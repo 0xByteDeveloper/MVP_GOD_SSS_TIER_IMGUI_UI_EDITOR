@@ -60,6 +60,30 @@ bool OpenFolder(const ProjectEntry& e);                       // explorer'da kla
 bool LoadDesign(const ProjectEntry& e);                       // Forms.info'yu editöre yükle
 bool UpdateProject(ProjectEntry& e, std::string* err = nullptr); // editördeki TASARIMI mevcut projeye yeniden yaz
 
+// ---------------------------------------------------------------------------
+//  v7.1 — AKTİF PROJE + OTOMATİK SENKRON ("editörde değiştir → derle → gör")
+//  Kullanıcı talebi: "button ekledim, VS projesine eklenmedi" — artık aktif
+//  proje tasarım değiştikçe (~1 sn sonra) kendiliğinden yeniden yazılır.
+// ---------------------------------------------------------------------------
+void SetActive(int idx);                    // -1 = aktif proje yok
+void SetActiveByDir(const std::string& dir);
+ProjectEntry* ActiveProject();              // null = aktif yok
+std::string ActiveDir();                    // boş = aktif yok
+
+// aktif projeye TAM senkron: Forms.info + tüm kod (gövdeler korunarak).
+// status: insan-okur özet ("2 form, 6 nesne — 14:32:05")
+bool SyncActiveProject(std::string* status = nullptr, std::string* err = nullptr);
+
+// otomatik senkron motoru — HER KAREDE çağrılır (Draw başı).
+// designDirty: g_modelDirty. Değişimden AUTOSYNC_DELAY sn sonra bir kez yazar.
+void AutoSyncTick(double now, bool designDirty);
+
+// durum çubuğu metni: "Senkron: DenemImgui ✓ 14:32" (aktif yoksa boş)
+std::string SyncStatusText();
+// otomatik senkron açık mı (ayar; kapalıysa elle F7/Çift tık yine çalışır)
+extern bool g_autoSync;
+extern double AUTOSYNC_DELAY;
+
 // şimdi bilgisi ("2026-12-04 14:32")
 std::string NowStr();
 

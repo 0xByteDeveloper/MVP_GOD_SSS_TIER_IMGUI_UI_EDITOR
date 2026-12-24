@@ -1123,6 +1123,18 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         ApplyFormHandle(m, s_formHandle, ImVec2(mp.x - s_dragStart.x, mp.y - s_dragStart.y));
     }
 
+    // --- (c2) ÇİFT TIK (v7.1 — M2God Faz 2.30 akışı): nesne → varsayılan olay
+    //     işleyicisine GİT (VS'de <nesne>_<Olay> satırı); boş form alanı → form
+    //     Load olayı. Senkron + VS açılışı ui_editor tarafında.
+    if (ImGui::IsMouseDoubleClicked(0) && s_dragHandle < 0 && !s_formDrag &&
+        g_armTool.empty() && !ctxOpen) {
+        bool inFormArea = mp.x >= s_formPos.x && mp.x <= s_formPos.x + s_formSize.x &&
+                          mp.y >= s_formPos.y && mp.y <= s_formPos.y + s_formSize.y;
+        WidgetRect* hit = HitUnder(mp);
+        if (hit) ui_editor::OnWidgetDoubleClick(hit->c);
+        else if (inFormArea) ui_editor::OnFormDoubleClick();
+    }
+
     // --- (c) gövde tıklaması: seçim + grup taşıma başlat ---
     if (ImGui::IsMouseClicked(0) && s_dragHandle < 0 && !s_formDrag && g_armTool.empty() && !ctxOpen) {
         WidgetRect* hit = HitUnder(mp);

@@ -7,6 +7,8 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <shellapi.h>   // ShellExecuteA/W — VS başlatma (v7)
+#include <objbase.h>    // v7.1: ROT + DTE late-binding
+#include <oleauto.h>    // v7.1: Variant/SysAllocString
 #else
 #include <dirent.h>
 #include <sys/stat.h>
@@ -332,5 +334,368 @@ bool LaunchSolutionInVS(const std::string& slnPath, int yearWanted,
     return false;
 #endif
 }
+
+// ============================================================================
+//  v7.1 — DTE LATE-BINDING + ÇİFT TIK "SATIRA GİT" AKIŞI
+//  (özgün M2GodWin32 Faz 2.30 vsint.cpp'den uyarlanmıştır)
+// ============================================================================
+#ifdef _WIN32
+
+// IDispatch geç bağlama sarmalayıcı (DTE otomasyonu)
+struct Disp {
+    IDispatch* d = nullptr;
+    Disp() {}
+    explicit Disp(IDispatch* p) : d(p) {}     // referans DEVRALINMAZ (call owner)
+    operator bool() const { return d != nullptr; }
+
+    DISPID IdOf(const wchar_t* name) {
+        if (!d) return DISPID_UNKNOWN;
+        DISPID id = DISPID_UNKNOWN;
+        LPOLESTR n = (LPOLESTR)name;
+        if (FAILED(d->GetIDsOfNames(IID_NULL, &n, 1, LOCALE_USER_DEFAULT, &id))) return DISPID_UNKNOWN;
+        return id;
+    }
+    HRESULT Invoke(DISPID id, WORD kind, VARIANT* args, int argc, VARIANT* ret) {
+        if (!d) return E_FAIL;
+        DISPPARAMS dp = { args, nullptr, (UINT)(argc > 0 ? argc : 0), 0 };
+        // Invoke argümanları TERS sırayla ister
+        std::vector<VARIANT> rev;
+        if (argc > 1) {
+            rev.assign(args, args + argc);
+            std::reverse(rev.begin(), rev.end());
+            dp.rgvarg = rev.data();
+        }
+        EXCEPINFO ex = { 0 };
+        UINT err = 0;
+        HRESULT hr = d->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, kind, &dp, ret, &ex, &err);
+        if (ex.bstrDescription) SysFreeString(ex.bstrDescription);
+        if (ex.bstrSource) SysFreeString(ex.bstrSource);
+        if (ex.bstrHelpFile) SysFreeString(ex.bstrHelpFile);
+        return hr;
+    }
+    VARIANT Get(const wchar_t* name) {
+        VARIANT v; VariantInit(&v);
+        DISPID id = IdOf(name);
+        if (id != DISPID_UNKNOWN) Invoke(id, DISPATCH_PROPERTYGET, nullptr, 0, &v);
+        return v;
+    }
+    VARIANT Call(const wchar_t* name, VARIANT* args = nullptr, int argc = 0) {
+        VARIANT v; VariantInit(&v);
+        DISPID id = IdOf(name);
+        if (id != DISPID_UNKNOWN) Invoke(id, DISPATCH_METHOD | DISPATCH_PROPERTYGET, args, argc, &v);
+        return v;
+    }
+    static VARIANT BStr(const wchar_t* s) {
+        VARIANT v; VariantInit(&v);
+        v.vt = VT_BSTR;
+        v.bstrVal = SysAllocString(s);
+        return v;
+    }
+    static std::wstring Str(const VARIANT& v) {
+        if (v.vt == VT_BSTR && v.bstrVal) return v.bstrVal;
+        return L"";
+    }
+};
+
+// yol karşılaştırma: büyük/küçük harf + eğik çizgi yönü duyarsız
+static bool SamePathCI(const std::string& a, const std::string& b) {
+    if (a.empty() || b.empty()) return false;
+    std::string x, y;
+    for (char c : a) x += (c == '/') ? '\\' : (char)tolower((unsigned char)c);
+    for (char c : b) y += (c == '/') ? '\\' : (char)tolower((unsigned char)c);
+    return x == y;
+}
+
+// ROT'taki VisualStudio.DTE.* örnekleri
+struct DteInfo {
+    IDispatch*   dte = nullptr;      // Release çağıranın sorumluluğunda
+    unsigned long pid = 0;
+    HWND         hwnd = nullptr;
+    std::string  solutionPath;       // utf-8 (boş = çözüm açılmamış)
+};
+
+static void CollectDteFromROT(std::vector<DteInfo>& out) {
+    IRunningObjectTable* rot = nullptr;
+    IEnumMoniker* em = nullptr;
+    IBindCtx* bc = nullptr;
+    if (FAILED(CreateBindCtx(0, &bc))) return;
+    if (FAILED(GetRunningObjectTable(0, &rot))) { bc->Release(); return; }
+    rot->EnumRunning(&em);
+    IMoniker* mk = nullptr;
+    while (em && em->Next(1, &mk, nullptr) == S_OK) {
+        LPOLESTR disp = nullptr;
+        if (SUCCEEDED(mk->GetDisplayName(bc, nullptr, &disp)) && disp) {
+            std::wstring name = disp;
+            if (name.find(L"VisualStudio.DTE.") != std::wstring::npos) {
+                IUnknown* unk = nullptr;
+                if (SUCCEEDED(rot->GetObject(mk, &unk)) && unk) {
+                    IDispatch* dte = nullptr;
+                    if (SUCCEEDED(unk->QueryInterface(IID_IDispatch, (void**)&dte)) && dte) {
+                        DteInfo info;
+                        info.dte = dte;
+                        Disp d(dte);
+                        // çözüm yolu
+                        VARIANT sol = d.Get(L"Solution");
+                        if (sol.vt == VT_DISPATCH && sol.pdispVal) {
+                            Disp ds(sol.pdispVal);
+                            VARIANT fn = ds.Get(L"FullName");
+                            if (fn.vt == VT_BSTR && fn.bstrVal)
+                                info.solutionPath = WideStrToUtf8(fn.bstrVal);
+                            if (fn.vt == VT_BSTR) VariantClear(&fn);
+                        }
+                        VariantClear(&sol);
+                        // ana pencere
+                        VARIANT mw = d.Get(L"MainWindow");
+                        if (mw.vt == VT_DISPATCH && mw.pdispVal) {
+                            Disp dmw(mw.pdispVal);
+                            VARIANT hw = dmw.Get(L"HWnd");
+                            if (hw.vt == VT_I4) info.hwnd = (HWND)(INT_PTR)hw.lVal;
+                            VariantClear(&hw);
+                        }
+                        VariantClear(&mw);
+                        // pid
+                        VARIANT pidv = d.Get(L"ProcessID");
+                        if (pidv.vt == VT_I4) info.pid = (DWORD)pidv.lVal;
+                        VariantClear(&pidv);
+                        out.push_back(info);
+                    }
+                    unk->Release();
+                }
+            }
+            CoTaskMemFree(disp);
+        }
+        mk->Release();
+    }
+    if (em) em->Release();
+    rot->Release();
+    bc->Release();
+}
+
+// çözümü eşleşen DTE'yi bul (slnPath boşsa ilk örneği al). Eşleşmeyenler serbest.
+static bool FindDteForSolution(const std::string& slnPath, DteInfo& out) {
+    std::vector<DteInfo> list;
+    CollectDteFromROT(list);
+    bool found = false;
+    for (auto& it : list) {
+        bool match = !found && ((slnPath.empty() && it.dte) || SamePathCI(it.solutionPath, slnPath));
+        if (match) { out = it; found = true; }
+        else if (it.dte) it.dte->Release();
+    }
+    return found;
+}
+
+// pencereyi öne getir (AttachThreadInput dansı — M2God BringToFront)
+static void BringToFront(HWND h) {
+    if (!h || !IsWindow(h)) return;
+    HWND fg = GetForegroundWindow();
+    DWORD myT = GetCurrentThreadId(), curT = 0, fgT = 0;
+    if (fg) fgT = GetWindowThreadProcessId(fg, nullptr);
+    curT = GetWindowThreadProcessId(h, nullptr);
+    if (fg && fg != h) AttachThreadInput(myT, fgT, TRUE);
+    AttachThreadInput(myT, curT, TRUE);
+    ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+    BringWindowToTop(h);
+    AttachThreadInput(myT, curT, FALSE);
+    if (fg && fg != h) AttachThreadInput(myT, fgT, FALSE);
+}
+
+// DTE ile: belge aç/yetkinleştir + Edit.GoTo <satır>
+static bool DteGotoLine(IDispatch* dte, HWND hwnd, const std::string& filePath, int line) {
+    BringToFront(hwnd);
+    Sleep(180);
+    std::wstring file = Utf8ToWideStr(filePath);
+    Disp d(dte);
+    // 1) belge ZATEN AÇIK MI? → Documents koleksiyonunda tam yolla ara + Activate
+    bool activated = false;
+    VARIANT docsV = d.Get(L"Documents");
+    if (docsV.vt == VT_DISPATCH && docsV.pdispVal) {
+        Disp docs(docsV.pdispVal);
+        VARIANT cntV = docs.Get(L"Count");
+        int cnt = (cntV.vt == VT_I4) ? cntV.lVal : 0;
+        VariantClear(&cntV);
+        for (int i = 1; i <= cnt && !activated; i++) {
+            VARIANT idx; VariantInit(&idx); idx.vt = VT_I4; idx.lVal = i;
+            VARIANT itv = docs.Call(L"Item", &idx, 1);
+            VariantClear(&idx);
+            if (itv.vt == VT_DISPATCH && itv.pdispVal) {
+                Disp it(itv.pdispVal);
+                VARIANT fnv = it.Get(L"FullName");
+                std::wstring fn = Disp::Str(fnv);
+                if (fnv.vt == VT_BSTR) VariantClear(&fnv);
+                if (!fn.empty() && _wcsicmp(fn.c_str(), file.c_str()) == 0) {
+                    it.Call(L"Activate");
+                    activated = true;
+                }
+            }
+            VariantClear(&itv);
+        }
+    }
+    VariantClear(&docsV);
+    // 2) açık değilse → ItemOperations.OpenFile
+    if (!activated) {
+        VARIANT a1 = Disp::BStr(file.c_str());
+        VARIANT iov = d.Get(L"ItemOperations");
+        if (iov.vt == VT_DISPATCH && iov.pdispVal) {
+            Disp dIo(iov.pdispVal);
+            dIo.Call(L"OpenFile", &a1, 1);
+            activated = true;
+        }
+        VariantClear(&a1); VariantClear(&iov);
+    }
+    // 3) doğrula: ActiveDocument gerçekten hedef mi? (VS geç yanıt verirse bekle)
+    for (int attempt = 0; attempt < 3; attempt++) {
+        VARIANT ad = d.Get(L"ActiveDocument");
+        std::wstring adName;
+        if (ad.vt == VT_DISPATCH && ad.pdispVal) {
+            Disp da(ad.pdispVal);
+            VARIANT fn = da.Get(L"FullName");
+            adName = Disp::Str(fn);
+            if (fn.vt == VT_BSTR) VariantClear(&fn);
+        }
+        VariantClear(&ad);
+        if (adName.empty() || _wcsicmp(adName.c_str(), file.c_str()) == 0) break;
+        Sleep(250);
+    }
+    // 4) satıra git: ExecuteCommand("Edit.GoTo", "123")
+    wchar_t ln[16]; swprintf(ln, 16, L"%d", line);
+    VARIANT c1 = Disp::BStr(L"Edit.GoTo");
+    VARIANT c2 = Disp::BStr(ln);
+    VARIANT args[2] = { c1, c2 };
+    d.Call(L"ExecuteCommand", args, 2);
+    VariantClear(&c1); VariantClear(&c2);
+    return true;
+}
+
+// DTE yoksa: devenv /edit <dosya> → Ctrl+G <satır> Enter (klavye enjeksiyonu)
+static std::string DevenvExeOfRunningInstance() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return "";
+    PROCESSENTRY32W pe = { sizeof(pe) };
+    std::string out;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, L"devenv.exe") == 0) {
+                HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+                if (hp) {
+                    wchar_t buf[MAX_PATH * 2] = { 0 }; DWORD sz = MAX_PATH * 2;
+                    if (QueryFullProcessImageNameW(hp, 0, buf, &sz)) out = WideStrToUtf8(buf);
+                    CloseHandle(hp);
+                    if (!out.empty()) break;
+                }
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return out;
+}
+static HWND MainHwndOfDevenv() {
+    struct P { HWND found; } p{ nullptr };
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+        P* pp = (P*)lp;
+        wchar_t cls[128] = { 0 };
+        GetClassNameW(h, cls, 128);
+        if ((wcsstr(cls, L"HwndWrapper") == cls || wcscmp(cls, L"windowsApp") == 0) &&
+            IsWindowVisible(h) && GetWindowTextLengthW(h) > 0) {
+            DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hp) {
+                wchar_t buf[MAX_PATH] = { 0 }; DWORD sz = MAX_PATH;
+                if (QueryFullProcessImageNameW(hp, 0, buf, &sz) &&
+                    _wcsicmp(buf + (sz >= 11 ? sz - 11 : 0), L"devenv.exe") == 0)
+                    pp->found = h;
+                CloseHandle(hp);
+            }
+        }
+        return pp->found == nullptr;
+    }, (LPARAM)&p);
+    return p.found;
+}
+static bool KeyboardGotoLine(const std::string& devenv, const std::string& filePath, int line) {
+    if (devenv.empty() || !FileExistsA(devenv)) return false;
+    std::wstring args = L"/edit \"" + Utf8ToWideStr(filePath) + L"\"";
+    HINSTANCE h = ShellExecuteW(nullptr, L"open", Utf8ToWideStr(devenv).c_str(),
+                                args.c_str(), nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)h <= 32) return false;
+    Sleep(1400);   // VS belgeyi açsın + sekmeyi etkinleştirsin
+    HWND vs = MainHwndOfDevenv();
+    if (vs) BringToFront(vs);
+    Sleep(200);
+    // Ctrl+G → satır numarası → Enter
+    INPUT in[48] = { 0 };
+    int idx = 0;
+    auto key = [&](WORD vk, BOOL up) {
+        if (idx >= 46) return;
+        in[idx].type = INPUT_KEYBOARD;
+        in[idx].ki.wVk = vk;
+        in[idx].ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        idx++;
+    };
+    key(VK_CONTROL, FALSE); key('G', FALSE); key('G', TRUE); key(VK_CONTROL, TRUE);
+    char buf[16]; snprintf(buf, sizeof buf, "%d", line);
+    for (char* c = buf; *c; c++) key((WORD)(0x30 + (*c - '0')), FALSE), key((WORD)(0x30 + (*c - '0')), TRUE);
+    key(VK_RETURN, FALSE); key(VK_RETURN, TRUE);
+    SendInput((UINT)idx, in, sizeof(INPUT));
+    return true;
+}
+
+bool GotoFileLine(const std::string& slnPath, const std::string& filePath, int line,
+                  std::string* status) {
+    auto setSt = [&](const std::string& s) { if (status) *status = s; };
+    if (line <= 0 || filePath.empty()) { setSt("VS: hedef satir gecersiz"); return false; }
+    if (!FileExistsA(filePath)) { setSt("VS: dosya yok: " + filePath); return false; }
+
+    // COM başlat (zaten açıksa sessizce devam)
+    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool doCoUninit = SUCCEEDED(hrCo);
+
+    bool ok = false;
+    DteInfo dte;
+    bool have = FindDteForSolution(slnPath, dte);
+    if (!have) {
+        // başka bir VS örneği çalışıyor mu? (farklı çözüm açık olabilir)
+        std::string runningDv = DevenvExeOfRunningInstance();
+        // hiç VS yok + çözüm mevcut → çözümü AÇ + DTE'nin ROT'a kaydolmasını bekle
+        if (runningDv.empty() && !slnPath.empty() && FileExistsA(slnPath)) {
+            std::string used, lerr;
+            LaunchSolutionInVS(slnPath, 0, &used, &lerr);
+            for (int i = 0; i < 20 && !have; i++) {
+                Sleep(1000);
+                have = FindDteForSolution(slnPath, dte);
+            }
+            if (have) runningDv = DevenvExeOfRunningInstance();
+        }
+        // DTE kaydı yok (yönetici farkı vb.) veya başka çözüm açık → klavye modu:
+        // devenv /edit ÇALIŞAN örnekte dosyayı açar (M2God Faz 2.22 yedeği)
+        if (!have) {
+            std::string dv = runningDv.empty() ? DevenvExeOfRunningInstance() : runningDv;
+            if (KeyboardGotoLine(dv, filePath, line)) {
+                setSt("VS: " + BaseNameA(filePath) + " satir " + std::to_string(line) + " (klavye modu)");
+                ok = true;
+            } else {
+                setSt("VS: DTE baglanamadi / devenv yok — cozum elle acin: " + slnPath);
+            }
+        }
+    }
+    if (have) {
+        DteGotoLine(dte.dte, dte.hwnd, filePath, line);
+        setSt("VS: " + BaseNameA(filePath) + " satir " + std::to_string(line));
+        ok = true;
+    }
+    if (have && dte.dte) dte.dte->Release();
+    if (doCoUninit) CoUninitialize();
+    return ok;
+}
+
+#else   // !_WIN32 — Wine dışı Unix derlemesi (birim testler): zarif bozulma
+
+bool GotoFileLine(const std::string& slnPath, const std::string& filePath, int line,
+                  std::string* status) {
+    (void)slnPath; (void)filePath; (void)line;
+    if (status) *status = "VS: entegrasyon yalniz Windows'ta";
+    return false;
+}
+
+#endif
 
 } // namespace vsint

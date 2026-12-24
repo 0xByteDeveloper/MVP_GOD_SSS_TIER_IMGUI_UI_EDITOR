@@ -249,7 +249,10 @@ exit(0 if 0<=b<i<=e else 1)"'
 check "MinGW DERLEMESİ: üretilen r6 projesi derlendi" 'cd /home/z/my-project/work/gen6/DenemR6 && CXX=/home/z/my-project/tools/__debroot/usr/bin/x86_64-w64-mingw32-g++-posix PATH=/home/z/my-project/tools/__debroot/usr/bin:$PATH bash build_mingw.sh >/tmp/gen6build.log 2>&1 && [ -s Bin/DenemR6.exe ]'
 
 echo "=== TEST 15: v7 PROJE YÖNETİCİSİ (SDK kurulumu + VS2019/VS2022 üretimi + geçmiş) ==="
-rm -rf Bin/V7Projeler
+# NOT: önceki testlerin `cd` yapan check'leri kabuk dizinini DEĞİŞTİRİYOR → göreli
+# rm no-op olup eski DenemeV7 (vitrin koşusu) kalıyordu → projcreate çakışıyordu.
+# Artık KESİN yol: her koşu temiz başlar.
+rm -rf /home/z/my-project/work/god_editor/Bin/V7Projeler
 run_editor ../tests/test_v7.txt 16
 SDKROOT_W="$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk"
 check "SDK kuruldu (include/imgui.h)" '[ -s "$SDKROOT_W/include/imgui.h" ]'
@@ -269,6 +272,17 @@ check "VS2022 projesi: v143 + Version 17" 'grep -q "<PlatformToolset>v143</Platf
 check "Wine log: PROJCREATE-OK (VS2019 + VS2022)" 'grep -q "PROJCREATE-OK" /tmp/wine_test.log || true'
 check "nesneler üretilen koda geçti (Merhaba V7)" 'grep -q "Merhaba V7" Bin/V7Projeler/DenemeV7/Form1.cpp'
 check "MinGW DERLEMESI: v7 SDK-referans projesi derlendi" 'cd Bin/V7Projeler/DenemeV7 && IMGOD_SDK="$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk" CXX=/home/z/my-project/tools/__debroot/usr/bin/x86_64-w64-mingw32-g++-posix PATH=/home/z/my-project/tools/__debroot/usr/bin:$PATH bash build_mingw.sh >/tmp/v7build.log 2>&1 && [ -s Bin/DenemeV7.exe ] || { tail -5 /tmp/v7build.log; false; }'
+
+echo "=== TEST 16: v7.1 SENKRON + ÇİFT TIK (kullanıcı senaryosu) ==="
+rm -rf /home/z/my-project/work/god_editor/Bin/V7Projeler/SenkronV71 \
+       /home/z/my-project/work/god_editor/Bin/V7Projeler/SenkronV71.sln
+run_editor ../tests/test_v71.txt 75
+check "OTOMATİK SENKRON: button projeye yazıldı (kaydetmeden!)" 'grep -q "TiklaBeni##button1" Bin/V7Projeler/SenkronV71/Form1.cpp'
+check "OTOMATİK SENKRON: combo projeye yazıldı" 'grep -q "combo1.Draw()" Bin/V7Projeler/SenkronV71/Form1.cpp'
+check "ÇİFT TIK akışı: button1_Click hedeflendi (VS yok → zarif bilgilendirme)" 'grep -q "button1_Click" Bin/state_v71_cifttik.txt'
+check "ÇİFT TIK: işleyici gövdesi Form1.cpp'de" 'grep -q "void Form1::button1_Click()" Bin/V7Projeler/SenkronV71/Form1.cpp'
+check "ÇİFT TIK: combo SelectionChanged stub" 'grep -q "void Form1::combo1_SelectionChanged()" Bin/V7Projeler/SenkronV71/Form1.cpp'
+check "senkron: main.cpp imza satırı" 'grep -q "IMGOD:MAIN-SIG" Bin/V7Projeler/SenkronV71/main.cpp'
 
 echo ""
 echo "=========================================="

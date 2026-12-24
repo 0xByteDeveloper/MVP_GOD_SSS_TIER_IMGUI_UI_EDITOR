@@ -444,6 +444,82 @@ static void DoSaveFolder() {
 }
 
 // ---------------------------------------------------------------------------
+//  v7.1 — ÇİFT TIK → İŞLEYİCİYE GİT (M2GodWin32 Faz 2.30 davranışı):
+//  "buttona çift tıkladığımda ... o dosyayı VS'de açıyordu ve button1_Click'e
+//  götürüyordu." Akış: işleyici adını garantile → PROJEYE SENKRON (stub yazılır)
+//  → <Form>.cpp'de satırı bul → VS'de aç + Edit.GoTo.
+void GotoEventHandler(const std::string& objName, const std::string& evName, bool isForm) {
+    // 1) işleyici adı — modelde kayıtlıysa o, yoksa kural: <nesne>_<Olay>
+    std::string h;
+    if (isForm) {
+        auto it = g_model.formEvents.find(evName);
+        h = (it != g_model.formEvents.end() && !it->second.empty()) ? it->second
+                                                                     : codegen::HandlerOf(objName, evName);
+        g_model.formEvents[evName] = h;      // kalıcı olsun (senkron aynı adı üretsin)
+    } else {
+        Ctrl* c = g_model.FindByName(objName);
+        if (!c) { s_status = "Nesne bulunamadi: " + objName; return; }
+        auto it = c->events.find(evName);
+        h = (it != c->events.end() && !it->second.empty()) ? it->second
+                                                           : codegen::HandlerOf(objName, evName);
+        c->events[evName] = h;
+    }
+    g_modelDirty = true;
+
+    // 2) aktif proje — yoksa kullanıcıya yol göster
+    projmgr::ProjectEntry* ap = projmgr::ActiveProject();
+    if (!ap) {
+        if (!projmgr::History().empty()) {
+            // en son proje varsayılan hedef — otomatik bağla (ilk çift tikta)
+            projmgr::SetActive(0);
+            ap = projmgr::ActiveProject();
+        }
+    }
+    if (!ap) {
+        s_status = "Once proje olusturun (Ctrl+Shift+N) veya Projelerim'den acin (Ctrl+Shift+P)";
+        return;
+    }
+
+    // 3) ANINDA senkron — stub/gövde dosyada garanti olsun ("derledim yoktu" kökü)
+    std::string sstat, serr;
+    bool synced = projmgr::SyncActiveProject(&sstat, &serr);
+    if (!synced) {
+        s_status = "Senkron basarisiz: " + serr + " — F7 ile tekrar deneyin";
+        return;
+    }
+
+    // 4) hedef dosya + satır
+    std::string formName = forms::Active()->name;
+    std::string cpp = JoinPathA(ap->dir, formName + ".cpp");
+    std::string txt;
+    int line = 0;
+    if (ReadFileTextA(cpp, txt)) line = codegen::FindHandlerLine(txt, formName, h);
+    if (line <= 0) {
+        s_status = h + " bulunamadi: " + cpp;
+        return;
+    }
+
+    // 5) VS'de aç + satıra git (DTE → Edit.GoTo; yedek: devenv /edit + Ctrl+G)
+    std::string st;
+    vsint::GotoFileLine(ap->sln, cpp, line, &st);
+    s_status = st + "  →  " + h;
+}
+
+void OnWidgetDoubleClick(Ctrl* c) {
+    if (!c) return;
+    const ElementDef* def = g_catalog.Find(c->type);
+    if (!def || def->events.empty()) { s_status = c->name + ": olayi yok"; return; }
+    // varsayılan olay = ILK olay (Button→Click, ComboBox→SelectionChanged — WinForms gibi)
+    GotoEventHandler(c->name, def->events[0].name, false);
+}
+
+void OnFormDoubleClick() {
+    // form yüzeyine çift tık = form Load olayı (WinForms davranışı)
+    std::string formName = forms::Active()->name;
+    GotoEventHandler(formName, "Load", true);
+}
+
+// ---------------------------------------------------------------------------
 //  kod üretim diyaloğu — D3D SÜRÜMÜ SEÇİMİ (kullanıcı talebi)
 static void DrawGenDialog() {
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f - 320, ImGui::GetIO().DisplaySize.y * 0.5f - 200));
@@ -749,10 +825,11 @@ static void HandleShortcuts(ImGuiIO& io) {
     } else {
         if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) s_genDialog = true;
         else if (ImGui::IsKeyPressed(ImGuiKey_F7, false)) {
-            if (!projmgr::History().empty()) {
-                std::string err;
-                if (projmgr::UpdateProject(projmgr::History()[0], &err))
-                    s_status = "Tasarim yazildi: " + projmgr::History()[0].name;
+            projmgr::ProjectEntry* ap = projmgr::ActiveProject();
+            if (!ap && !projmgr::History().empty()) { projmgr::SetActive(0); ap = projmgr::ActiveProject(); }
+            if (ap) {
+                std::string st, err;
+                if (projmgr::SyncActiveProject(&st, &err)) s_status = "Senkron OK: " + st;
                 else s_status = "Yazilamadi: " + err;
             } else s_status = "Once 'Yeni Proje Olustur' ile bir proje yarat";
         }
@@ -934,6 +1011,33 @@ static void SelftestStep() {
                 PostMessageA(hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(x, y));
                 PostMessageA(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
             }
+        }
+        else if (cmd == "dblclickobj") {
+            // dblclickobj <isim> — v7.1: nesnenin GERÇEK dikdörtgenine çift tık
+            // (çift tık → işleyiciye git akışının testi). İki tık ARDIŞIK KARELERE
+            // yayılır. NOT: Wine/llvmpipe altında kare süresi uzundur — önce
+            // "dbltime 5" ile çift tık penceresini büyütün (gerçek kullanıcı
+            // çift tıkı <0.3 sn'dir; test yavaş karelerde güvenilir olsun diye).
+            std::string n; iss >> n;
+            HWND hwnd = (HWND)g_mainHwnd;
+            float rx, ry, rw, rh;
+            if (hwnd && canvas::ObjRectOf(n, &rx, &ry, &rw, &rh)) {
+                int cx = (int)(rx + rw * 0.5f), cy = (int)(ry + rh * 0.5f);
+                Inject(0, WM_MOUSEMOVE, 0, MAKELPARAM(cx, cy));
+                Inject(0, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cx, cy));
+                Inject(1, WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+                Inject(3, WM_MOUSEMOVE, 0, MAKELPARAM(cx, cy));
+                Inject(3, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(cx, cy));
+                Inject(4, WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+                s_status = "dblclickobj " + n;
+            }
+        }
+        else if (cmd == "dbltime") {
+            // dbltime <sn> — çift tık penceresi (test kancası; varsayılan 0.30)
+            float t = 0.30f; iss >> t;
+            ImGui::GetIO().MouseDoubleClickTime = t;
+            char b[64]; snprintf(b, sizeof b, "dbltime %.2f", t);
+            s_status = b;
         }
         else if (cmd == "drag") {
             // rubber band / nesne taşıma sürüklemesi — MESAJLAR KARELERE YAYILIR
@@ -1296,6 +1400,10 @@ void Draw(EditorState* es, ImGuiIO& io) {
     // kare başındaki popup durumu — HandleShortcuts yarış koruması için
     s_popupAtFrameStart = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
+    // v7.1 — OTOMATİK SENKRON MOTORU: tasarım değişti + durdu → aktif projeye yaz
+    // ("button ekledim, VS projesinde yoktu" köküne çözüm: her değişiklik akar)
+    projmgr::AutoSyncTick(ImGui::GetTime(), g_modelDirty);
+
     SelftestStep();
     s_selftestFrame++;
 
@@ -1316,11 +1424,12 @@ void Draw(EditorState* es, ImGuiIO& io) {
             if (ImGui::MenuItem("Projelerim — Gecmis...", "Ctrl+Shift+P")) s_projectsOpen = true;
             ImGui::Separator();
             if (ImGui::MenuItem("Tasarimi Projeye Yaz (F7)")) {
-                // aktif geçmiş girdisine güncel tasarımı bas
-                if (!projmgr::History().empty()) {
-                    std::string err;
-                    if (projmgr::UpdateProject(projmgr::History()[0], &err))
-                        s_status = "Tasarim yazildi: " + projmgr::History()[0].name;
+                // v7.1: AKTİF projeye yaz (yoksa en son projeye)
+                projmgr::ProjectEntry* ap = projmgr::ActiveProject();
+                if (!ap && !projmgr::History().empty()) { projmgr::SetActive(0); ap = projmgr::ActiveProject(); }
+                if (ap) {
+                    std::string st, err;
+                    if (projmgr::SyncActiveProject(&st, &err)) s_status = "Senkron OK: " + st;
                     else s_status = "Yazilamadi: " + err;
                 } else s_status = "Once 'Yeni Proje Olustur' ile bir proje yarat";
             }
@@ -1475,6 +1584,15 @@ void Draw(EditorState* es, ImGuiIO& io) {
         ImGui::SetNextWindowPos(ImVec2(0, io.DisplaySize.y - statusH));
         ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, statusH));
         ImGui::Begin("##status", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+        // v7.1 — senkron göstergesi (aktif proje varsa): renkli etiket + ayrıntı
+        std::string sync = projmgr::SyncStatusText();
+        if (!sync.empty()) {
+            bool ok = sync.find("[OK]") != std::string::npos;   // son senkron başarılı mı
+            ImGui::PushStyleColor(ImGuiCol_Text, ok ? IM_COL32(110, 220, 130, 255) : IM_COL32(240, 170, 90, 255));
+            ImGui::TextUnformatted(sync.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(); ImGui::TextUnformatted("|"); ImGui::SameLine();
+        }
         ImGui::Text("%s   |   %s   |   ızgara:%s snap:%s   |   %d kare",
                     s_status.c_str(),
                     g_modelDirty ? "KAYDED\304\260LMED\304\260\305\236" : "temiz",

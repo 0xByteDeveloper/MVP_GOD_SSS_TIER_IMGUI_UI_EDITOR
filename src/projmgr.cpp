@@ -20,6 +20,106 @@ namespace projmgr {
 
 static std::vector<ProjectEntry> s_hist;
 static bool s_loaded = false;
+static int  s_active = -1;            // v7.1: aktif proje indeksi
+bool  g_autoSync = true;              // v7.1: otomatik senkron AÇIK
+double AUTOSYNC_DELAY = 1.0;          // değişimden sonra bekleme (sn)
+static double s_dirtySince = -1.0;    // değişim başlangıcı (AutoSyncTick)
+static bool   s_lastSyncOk = false;
+static std::string s_lastSyncTime;    // "14:32:05"
+static std::string s_lastSyncMsg;
+
+// ---------------------------------------------------------------------------
+//  v7.1 — aktif proje
+void SetActive(int idx) {
+    if (idx >= 0 && idx < (int)History().size()) s_active = idx;
+    else s_active = -1;
+}
+void SetActiveByDir(const std::string& dir) {
+    if (dir.empty()) { s_active = -1; return; }
+    auto& h = History();
+    for (size_t i = 0; i < h.size(); i++)
+        if (h[i].dir == dir) { s_active = (int)i; return; }
+    s_active = -1;
+}
+ProjectEntry* ActiveProject() {
+    auto& h = History();
+    if (s_active < 0 || s_active >= (int)h.size()) return nullptr;
+    return &h[s_active];
+}
+std::string ActiveDir() {
+    ProjectEntry* p = ActiveProject();
+    return p ? p->dir : std::string();
+}
+
+bool SyncActiveProject(std::string* status, std::string* err) {
+    if (status) status->clear();
+    if (err) err->clear();
+    ProjectEntry* p = ActiveProject();
+    if (!p) {
+        if (err) *err = "aktif proje yok";
+        return false;
+    }
+    if (!FileExistsA(JoinPathA(p->dir, p->name + ".vcxproj"))) {
+        // klasör kaybolduysa senkron anlamsız — aktifliği düşür
+        if (err) *err = "proje klasoru yok: " + p->dir;
+        SetActiveByDir("");
+        return false;
+    }
+    if (!sdkint::IsInstalled()) {
+        std::string ierr;
+        sdkint::InstallFromEditor(&ierr);
+        if (!sdkint::IsInstalled()) {
+            if (err) *err = "ImGui SDK yok (" + ierr + ")";
+            return false;
+        }
+    }
+    // 1) tasarım verisi → Forms.info + FormN.info (proje klasörüne)
+    forms::SaveFolderProject(p->dir);
+    // 2) kod → gövdeler korunarak yeniden üret
+    if (!UpdateProject(*p, err)) {
+        s_lastSyncOk = false;
+        s_lastSyncTime = NowStr();
+        s_lastSyncMsg = err && !err->empty() ? *err : "senkron basarisiz";
+        if (status) *status = s_lastSyncMsg;
+        return false;
+    }
+    // özet (UpdateProject → ParkActiveToModel çağrıldı: modeller güncel)
+    int nForm = (int)forms::Count();
+    int nObj = 0;
+    for (size_t i = 0; i < forms::Count(); i++)
+        nObj += (int)forms::At(i)->model.ctrls.size();
+    s_lastSyncOk = true;
+    s_lastSyncTime = NowStr();
+    s_lastSyncMsg = std::to_string(nForm) + " form, " + std::to_string(nObj) + " nesne";
+    if (status) *status = p->name + ": " + s_lastSyncMsg;
+    return true;
+}
+
+void AutoSyncTick(double now, bool designDirty) {
+    if (!g_autoSync) return;
+    if (!ActiveProject()) { s_dirtySince = -1.0; return; }
+    if (!designDirty) { s_dirtySince = -1.0; return; }   // kirli değil → iş yok
+    if (s_dirtySince < 0.0) s_dirtySince = now;
+    // KRİTİK: dirty bayrağı "kaydedilmemiş değişiklik VAR" demektir, "şu an
+    // değişiyor" demek DEĞİLDİR. İlk değişimden AUTOSYNC_DELAY sn sonra (kullanıcı
+    // Ctrl+S basmasa bile!) senkron yazılır. Senkron → SaveFolderProject →
+    // dirty=false; değişim sürüyorsa bayrak yeniden doğar → yeni tur.
+    if (now - s_dirtySince >= AUTOSYNC_DELAY) {
+        std::string st, er;
+        SyncActiveProject(&st, &er);
+        s_dirtySince = -1.0;
+    }
+}
+
+std::string SyncStatusText() {
+    ProjectEntry* p = ActiveProject();
+    if (!p) return "";
+    // Not: \xe2\x9c\x93 (✓) varsayılan ImGui fontunda YOK — "?" basılır.
+    // ASCII güvenli: [OK] / [X].
+    if (s_lastSyncTime.empty()) return "Senkron: " + p->name + " (hazir)";
+    return std::string("Senkron: ") + p->name + (s_lastSyncOk ? " [OK] " : " [X] ") +
+           s_lastSyncTime + " — " + s_lastSyncMsg;
+}
 
 // ---------------------------------------------------------------------------
 //  yardımcılar
@@ -203,6 +303,7 @@ bool CreateProject(const CreateParams& p, std::string* err) {
     }
     s_hist.insert(s_hist.begin(), e);          // en yeni başta
     SaveHistory();
+    SetActive(0);                               // v7.1: yeni proje = AKTİF (senkron hedefi)
 
     // 6) hemen VS'de aç ("buttona tıkladığımda VS2019 açılsın" akışı)
     if (p.openAfter) {
@@ -251,7 +352,9 @@ bool OpenFolder(const ProjectEntry& e) {
 bool LoadDesign(const ProjectEntry& e) {
     std::string info = JoinPathA(e.dir, "Forms.info");
     if (!FileExistsA(info)) return false;
-    return forms::LoadProject(info);
+    bool ok = forms::LoadProject(info);
+    if (ok) SetActiveByDir(e.dir);              // v7.1: tasarım yüklendi → proje aktif
+    return ok;
 }
 
 bool UpdateProject(ProjectEntry& e, std::string* err) {

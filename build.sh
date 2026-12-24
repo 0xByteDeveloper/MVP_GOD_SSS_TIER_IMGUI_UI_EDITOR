@@ -21,5 +21,5 @@ GFLAG=""
 [ "$DBG" = "1" ] && GFLAG="-g"
 $CXXBIN -O2 $GFLAG -std=c++17 -municode -mwindows -static -o $OUT $SRC $IMG $BACK \
    -Isrc -I$IMGUI_DIR -I$IMGUI_DIR/backends -DIMGUI_ASSERT_BT=1 \
-   -ld3d11 -ldxgi -ld3dcompiler -ld3d10 -ld3d9 -lopengl32 -ldwmapi -luuid -lole32 -lgdi32 -lwinmm -limm32 -lcomdlg32 -lshell32 -luser32 -ladvapi32
+   -ld3d11 -ldxgi -ld3dcompiler -ld3d10 -ld3d9 -lopengl32 -ldwmapi -luuid -lole32 -loleaut32 -lgdi32 -lwinmm -limm32 -lcomdlg32 -lshell32 -luser32 -ladvapi32
 echo "OK: $OUT"

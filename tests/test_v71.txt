@@ -1,0 +1,15 @@
+# v7.1: SENKRON + ÇİFT TIK AKIŞI — kullanıcının birebir senaryosu:
+# "yeni proje dedim, VS açıldı, button ve combobox ekledim, derledim yoktu"
+# Artık: ekle → ~1 sn → OTOMATİK projeye yazılır; çift tık → işleyiciye gider.
+projcreate SenkronV71 2019 0
+add Button 60 80
+set button1 Text "TiklaBeni"
+add Combo 60 130
+statusfile state_v71_eklendi.txt
+wait 130
+statusfile state_v71_otosenkron.txt
+dbltime 5.0
+dblclickobj button1
+wait 90
+statusfile state_v71_cifttik.txt
+quit

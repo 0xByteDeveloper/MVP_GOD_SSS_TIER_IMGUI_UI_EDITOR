@@ -80,3 +80,28 @@ tests/                15 Wine senaryosu + test_v7_logic.cpp + make_sdk.cpp (imgu
 ## Sürüm notları
 - v7: proje oluşturucu + geçmiş + imgui_sdk referans modu (bu dosya)
 - v6: TextBox dikey boyut, groupbox reparent/kırpma, etiket gizleme (önceki README'ler zip içinde)
+
+## v7.1 — YENİ: OTOMATİK SENKRON + ÇİFT TIK → İŞLEYİCİYE GİT + GÖVDE KORUMA
+
+Kullanıcı talebi: *"button ve combobox ekledim, derledim, VS projesinde yoktu...
+çift tıkladım, VS'de button1_click şeklinde kullanmadı... senkron olayı yok mu?"*
+(M2GodWin32 Faz 2.30 referans davranışıyla.)
+
+1. **OTOMATİK SENKRON (designsync ruhu)**
+   - Aktif proje: üretince/yükleyince otomatik bağlanır (`projmgr::ActiveProject`).
+   - Tasarım değiştikçe ~1 sn sonra Forms.info + kod **kendiliğinden** projeye yazılır —
+     Ctrl+S gerekmez. Durum çubuğu: `Senkron: <Ad> [OK] <zaman> — <n> form, <m> nesne`.
+   - write-if-different: içerik aynıysa dosyaya dokunulmaz (VS sormaz).
+2. **ÇİFT TIK AKIŞI (EnsureHandlerAndGoto — Faz 2.30 birebir)**
+   - Canvas'ta nesneye çift tık → varsayılan olay (Button→Click, Combo→SelectionChanged);
+     boş alan → Form_Load; Olay panelindeki satıra çift tık → aynı akış.
+   - İşleyici garantilenir → anında senkron → satır bulunur → **VS'de dosya açılır +
+     Edit.GoTo ile button1_Click gövdesine atlanır** (ROT/DTE otomasyonu; VS kapalıysa
+     açılır; DTE yoksa devenv /edit + Ctrl+G tuş enjeksiyonu).
+3. **GÖVDE KORUMA**
+   - Senkron yalnız Render bloklarını yeniler; `button1_Click` gövdeniz + OnLoad +
+     main.cpp (imza değişmedikçe) ASLA ezilmez. Silinen nesnenin gövdesi + prototipi kalır.
+
+Testler: TEST 1-16 / **112 doğrulama PASS** (Wine + gerçek derleme) +
+`tests/test_v71_sync.cpp` **47 mantık testi** (gövde koruma, otomatik senkron zamanı,
+yetim gövde, main.cpp imzası, satır bulma, uçtan uca kullanıcı senaryosu).
