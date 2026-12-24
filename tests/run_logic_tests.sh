@@ -26,3 +26,8 @@ if [ -f tests/test_v73_logic.cpp ]; then
     /tmp/test_v73 | tail -40
 fi
 echo "OK: mantık testleri tamam"
+if [ -f tests/test_v74_logic.cpp ]; then
+    echo "== v7.4 mantık testleri (IMOD + Panel + açılış formu + CloseForm) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v74 tests/test_v74_logic.cpp $SRC $IMG
+    /tmp/test_v74 | tail -50
+fi

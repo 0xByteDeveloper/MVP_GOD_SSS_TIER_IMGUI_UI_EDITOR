@@ -1,7 +1,9 @@
 R"MAINDX12(// main.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 12)
-// imgui example_win32_directx12'den GOD uyarlaması: IGOD form runtime + tema.
+// imgui example_win32_directx12'den GOD uyarlaması: IMOD form runtime + tema.
 #include "Global.h"
-#include "Form1.h"
+#include "__STARTFORM__.h"
+#include "imgui/backends/imgui_impl_win32.h"
+#include "imgui/backends/imgui_impl_dx12.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <tchar.h>
@@ -23,46 +25,12 @@ static const int APP_SRV_HEAP_SIZE = 64;
 
 struct FrameContext { ID3D12CommandAllocator* CommandAllocator; UINT64 FenceValue; };
 
-struct ExampleDescriptorHeapAllocator {
-    ID3D12DescriptorHeap*       Heap = nullptr;
-    D3D12_DESCRIPTOR_HEAP_TYPE  HeapType = D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES;
-    D3D12_CPU_DESCRIPTOR_HANDLE HeapStartCpu;
-    D3D12_GPU_DESCRIPTOR_HANDLE HeapStartGpu;
-    UINT                        HeapHandleIncrement;
-    ImVector<int>               FreeIndices;
-
-    void Create(ID3D12Device* device, ID3D12DescriptorHeap* heap) {
-        IM_ASSERT(Heap == nullptr && FreeIndices.empty());
-        Heap = heap;
-        D3D12_DESCRIPTOR_HEAP_DESC desc = heap->GetDesc();
-        HeapType = desc.Type;
-        HeapStartCpu = Heap->GetCPUDescriptorHandleForHeapStart();
-        HeapStartGpu = Heap->GetGPUDescriptorHandleForHeapStart();
-        HeapHandleIncrement = device->GetDescriptorHandleIncrementSize(HeapType);
-        FreeIndices.reserve((int)desc.NumDescriptors);
-        for (int n = desc.NumDescriptors; n > 0; n--) FreeIndices.push_back(n);
-    }
-    void Destroy() { Heap = nullptr; FreeIndices.clear(); }
-    void Alloc(D3D12_CPU_DESCRIPTOR_HANDLE* out_cpu_desc_handle, D3D12_GPU_DESCRIPTOR_HANDLE* out_gpu_desc_handle) {
-        IM_ASSERT(FreeIndices.Size > 0);
-        int idx = FreeIndices.back(); FreeIndices.pop_back();
-        out_cpu_desc_handle->ptr = HeapStartCpu.ptr + (idx * HeapHandleIncrement);
-        out_gpu_desc_handle->ptr = HeapStartGpu.ptr + (idx * HeapHandleIncrement);
-    }
-    void Free(D3D12_CPU_DESCRIPTOR_HANDLE out_cpu_desc_handle, D3D12_GPU_DESCRIPTOR_HANDLE out_gpu_desc_handle) {
-        int cpu_idx = (int)((out_cpu_desc_handle.ptr - HeapStartCpu.ptr) / HeapHandleIncrement);
-        int gpu_idx = (int)((out_gpu_desc_handle.ptr - HeapStartGpu.ptr) / HeapHandleIncrement);
-        IM_ASSERT(cpu_idx == gpu_idx);
-        FreeIndices.push_back(cpu_idx);
-    }
-};
 
 static FrameContext                 g_frameContext[APP_NUM_FRAMES_IN_FLIGHT] = {};
 static UINT                         g_frameIndex = 0;
 static ID3D12Device*                g_pd3dDevice = nullptr;
 static ID3D12DescriptorHeap*        g_pd3dRtvDescHeap = nullptr;
 static ID3D12DescriptorHeap*        g_pd3dSrvDescHeap = nullptr;
-static ExampleDescriptorHeapAllocator g_pd3dSrvDescHeapAlloc;
 static ID3D12CommandQueue*          g_pd3dCommandQueue = nullptr;
 static ID3D12GraphicsCommandList*   g_pd3dCommandList = nullptr;
 static ID3D12Fence*                 g_fence = nullptr;
@@ -114,7 +82,7 @@ bool CreateDeviceD3D(HWND hWnd) {
         D3D12_COMMAND_QUEUE_DESC desc = {};
         desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
         desc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-        NodeMask = 1;
+        desc.NodeMask = 1;
         if (g_pd3dDevice->CreateCommandQueue(&desc, IID_PPV_ARGS(&g_pd3dCommandQueue)) != S_OK)
             return false;
     }
@@ -142,7 +110,6 @@ bool CreateDeviceD3D(HWND hWnd) {
         desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         if (g_pd3dDevice->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&g_pd3dSrvDescHeap)) != S_OK)
             return false;
-        g_pd3dSrvDescHeapAlloc.Create(g_pd3dDevice, g_pd3dSrvDescHeap);
     }
 
     {
@@ -247,11 +214,29 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return ::DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
+IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+static HWND g_mainHwnd = nullptr;
+// v7.4 "Panel: VAR": GotoForm/ShowForm geçişinde OS penceresini formun
+// TASARIM boyutuna ve başlığına uyarlar (kendi penceresi modu)
+static void HostResizeCB(int w, int h) {
+    if (!g_mainHwnd || w <= 0 || h <= 0) return;
+    RECT wr = { 0, 0, w, h };
+    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
+    ::SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+                 SWP_NOMOVE | SWP_NOZORDER);
+}
+static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) ::SetWindowTextA(g_mainHwnd, t); }
+
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
-    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMGodApp", nullptr };
+    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
-    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, u8"IMGUI GOD SSS TIER — Uygulama", WS_OVERLAPPEDWINDOW,
-        100, 100, 1280, 800, nullptr, nullptr, wc.hInstance, nullptr);
+    // v7.4: açılış penceresi TASARIM boyutunda — istemci alanı = açılış formunun
+    // boyutu (Panel: VAR); Panel: YOK modunda 1280x800 konak penceresi
+    RECT appRect = { 0, 0, __APPW__, __APPH__ };
+    AdjustWindowRect(&appRect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMOD — Uygulama", WS_OVERLAPPEDWINDOW,
+        100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
+    g_mainHwnd = hwnd;
     if (!CreateDeviceD3D(hwnd)) {
         CleanupDeviceD3D();
         ::UnregisterClassW(wc.lpszClassName, wc.hInstance);
@@ -262,17 +247,30 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;   // v7.4: imgui.ini YOK → her açılışta TASARIM boyutu (WYSIWYG)
     __THEMECALL__
     ImGui_ImplWin32_Init(hwnd);
-    ImGui_ImplDX12_Init(g_pd3dDevice, APP_NUM_FRAMES_IN_FLIGHT, DXGI_FORMAT_R8G8B8A8_UNORM, g_pd3dSrvDescHeap, g_pd3dSrvDescHeapAlloc, g_pd3dSrvDescHeapAlloc);
+    // v7.4: ImGui 1.91.8 API — Init artık CPU/GPU descriptor handle alır
+    // (eski ExampleDescriptorHeapAllocator imzası 1.91.4'te kaldırıldı)
+    ImGui_ImplDX12_Init(g_pd3dDevice, APP_NUM_FRAMES_IN_FLIGHT, DXGI_FORMAT_R8G8B8A8_UNORM, g_pd3dSrvDescHeap,
+        g_pd3dSrvDescHeap->GetCPUDescriptorHandleForHeapStart(), g_pd3dSrvDescHeap->GetGPUDescriptorHandleForHeapStart());
 
-    IGOD::App app;
-    IGOD::g_app = &app;
-    Form1 form1;
-    app.Register(&form1);
-    form1.Show();
+    IMOD::App app;
+    IMOD::g_app = &app;
+    app.OwnWindow = __OWNWINDOW__;      // v7.4 "Panel: VAR" → form KENDİ penceresinde
+    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
+    app.HostTitle = HostTitleCB;
+    __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
+    __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
+    __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:VAR pencere boyutu)
+    __STARTVAR__.DesignH = __STARTH__;
+    __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:VAR → pencere başlığı
+    app.Register(&__STARTVAR__);
+    __STARTVAR__.Show();
+    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {

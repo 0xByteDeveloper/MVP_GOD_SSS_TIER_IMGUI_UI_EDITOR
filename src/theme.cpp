@@ -243,9 +243,9 @@ std::string GenThemeApiCall(int id) {
     switch (id) {
     case TImGuiLight: return "ImGui::StyleColorsLight();";
     case TImGuiClassic: return "ImGui::StyleColorsClassic();";
-    case TGodOps: return "IGOD::ApplyGodOpsTheme();";
-    case TMidnightSteel: return "IGOD::ApplyMidnightSteelTheme();";
-    case TAmmoTan: return "IGOD::ApplyAmmoTanTheme();";
+    case TGodOps: return "IMOD::ApplyGodOpsTheme();";
+    case TMidnightSteel: return "IMOD::ApplyMidnightSteelTheme();";
+    case TAmmoTan: return "IMOD::ApplyAmmoTanTheme();";
     default: return "ImGui::StyleColorsDark();";
     }
 }

@@ -194,7 +194,7 @@ int SizeCapOf(const Ctrl* c) {
     if (t == "Button")          return c->GetB("Small") ? SIZECAP_AUTO : SIZECAP_FULL; // SmallButton içerik ölçer
     // HATA DÜZELTİLDİ (5. tur: "checkbox/radio büyütüp küçültemiyorum"): kare ve
     // satır yüksekliği FramePadding ölçeklemesiyle, genişlik etiket kısaltma +
-    // kontrol alanıyla uygulanır (canvas ve IGOD sarmalayıcı aynı dönüşüm).
+    // kontrol alanıyla uygulanır (canvas ve IMOD sarmalayıcı aynı dönüşüm).
     if (t == "Checkbox" || t == "RadioButton") return SIZECAP_FULL;
     if (t == "ProgressBar" || t == "PlotLines" || t == "PlotHistogram" ||
         t == "InputTextMultiline" || t == "TextBoxMultiline" || t == "ListBox" ||
@@ -203,7 +203,7 @@ int SizeCapOf(const Ctrl* c) {
                                  return SIZECAP_FULL;
     // 6. TUR (kullanıcı: "textboxu sağa sola büyütüp küçültebiliyorum da yukarı
     // aşağı yapamıyorum"): tek-satır çerçeve ailesi artık TAM boyut — yükseklik
-    // FramePadding ölçeklemesiyle çerçeve satırını büyütür (canvas + IGOD aynı
+    // FramePadding ölçeklemesiyle çerçeve satırını büyütür (canvas + IMOD aynı
     // dönüşüm; WYSIWYG). ListBox zaten FULL'dur; buraya güvenlik için tekrar girer.
     if (IsFrameSizedType(t))  return SIZECAP_FULL;
     // HATA DÜZELTİLDİ (5. tur: "tabbar/labeltext/text/bullettext/seperator

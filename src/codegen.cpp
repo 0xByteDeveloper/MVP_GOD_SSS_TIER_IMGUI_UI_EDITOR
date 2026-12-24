@@ -47,7 +47,10 @@ void ExtractPrevCode(const std::string& formCppText, PrevCode& out) {
                 if (cc != std::string::npos && pa != std::string::npos && cc < pa) {
                     std::string fn = line.substr(cc + 2, pa - cc - 2);
                     std::string rest = line.substr(pa);
-                    if (!fn.empty() && fn != "Render" && fn.find(' ') == std::string::npos &&
+                    // "Render" ve "Reset" editörün SAHİPLİĞİNDEDIR (tasarım üretimi) —
+                    // eski gövde korunmaz, her üretimde yenisi yazılır (v7.4: Reset
+                    // yetim işleyici sanılıp İKİNCİ KEZ üretiliyordu → çift tanım)
+                    if (!fn.empty() && fn != "Render" && fn != "Reset" && fn.find(' ') == std::string::npos &&
                         rest.find(") {") != std::string::npos) {
                         key = (fn == "OnLoad") ? "\x01" : fn;
                         buf = line + "\n";
@@ -151,6 +154,7 @@ struct EmitCtx {
     std::ostringstream decls;     // sınıf içindeki nesne bildirimleri
     std::ostringstream handlers; // handler prototipleri + boş gövdeler
     std::ostringstream initlist; // yapıcı içindeki ek bağlamalar
+    std::ostringstream resets;   // v7.4: Reset() gövdesi — CloseForm tasarım durumuna döndürür
     const Model* m = nullptr;     // çocuk taraması için emit edilen model
 };
 
@@ -162,8 +166,11 @@ static void EmitEventCall(EmitCtx& ctx, const Ctrl* c, const std::string& cond, 
 
 // tasarım özelliği → initlist bağlama satırı (WinForms InitializeComponent ruhu:
 // değerler FORM YAPICISINDA bir kez bağlanır, kullanıcı kodu runtime'da serbestçe değiştirir)
+// v7.4: aynı satır Reset() gövdesine de gider — CloseForm formu YENİDEN DOĞURUR:
+// TextBox'a kullanıcı yazdığı yazı, CheckBox durumu... TASARIM değerine döner.
 static void Bind(EmitCtx& ctx, const Ctrl* c, const std::string& line) {
     ctx.initlist << "    " << c->name << "." << line << ";\n";
+    ctx.resets  << "    " << c->name << "." << line << ";\n";
 }
 // "Seçenek##checkbox1" biçimli benzersiz etiket (görünen metin + ID soneki)
 // 6. TUR: "Etiketleri Gizle" ayarı açıkken yan-metinli tipler yalnız "##ad"
@@ -215,13 +222,14 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
     else if (t == "Checkbox") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Seçenek"));
         // BOYUT (WYSIWYG): genişlik/yükseklik — canvas ile aynı dönüşüm
-        // (FramePadding ölçekleme + etiket kısaltma) IGOD::Checkbox içinde.
+        // (FramePadding ölçekleme + etiket kısaltma) IMOD::Checkbox içinde.
         Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));
         Bind(ctx, c, "Height = " + std::to_string(c->h > 0 ? c->h : 0));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Checked0 = " << (c->GetB("Checked") ? "true" : "false") << ";\n";
         ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "Checked") << "();\n";
-        ctx.decls << "    IGOD::Checkbox " << c->name << ";   // tasarım: " << StrOf(c, "Text", "") << "\n";
+        ctx.decls << "    IMOD::Checkbox " << c->name << ";   // tasarım: " << StrOf(c, "Text", "") << "\n";
+        ctx.resets << "    " << c->name << ".Checked = " << (c->GetB("Checked") ? "true" : "false") << ";   // tasarım değeri\n";
     }
     else if (t == "RadioButton") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Seçim"));
@@ -230,7 +238,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Height = " + std::to_string(c->h > 0 ? c->h : 0));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "Click") << "();\n";
-        ctx.decls << "    IGOD::RadioButton " << c->name << ";\n";
+        ctx.decls << "    IMOD::RadioButton " << c->name << ";\n";
     }
     else if (t == "SliderFloat" || t == "SliderInt" || t == "DragFloat" || t == "DragInt" ||
              t == "InputText" || t == "InputTextMultiline" || t == "TextBox" || t == "TextBoxMultiline" ||
@@ -265,15 +273,19 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         // (Multiline hariç — onun Size(w,h) zaten bağlı)
         if (t != "InputTextMultiline" && t != "TextBoxMultiline")
             Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));
-        // 6. TUR: çerçeve ailesi — YÜKSEKLİK de tasarım değerinden (canvas ↔ IGOD
+        // 6. TUR: çerçeve ailesi — YÜKSEKLİK de tasarım değerinden (canvas ↔ IMOD
         // aynı FramePadding ölçeklemesi; "yukarı aşağı büyütüp küçültme" artık mümkün)
         if (t != "InputTextMultiline" && t != "TextBoxMultiline")
             Bind(ctx, c, "Height = " + std::to_string(c->h > 0 ? c->h : 0));
         std::string defEv = (t == "InputText" || t == "InputTextMultiline" || t == "TextBox" || t == "TextBoxMultiline") ? "TextChanged" : "ValueChanged";
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, defEv) << "();\n";
-        // TextBox = ImGui::InputText sarmalayıcısı (IGOD::InputText) — ad M2God sözlüğü
-        ctx.decls << "    IGOD::" << (t == "TextBox" ? "InputText" : (t == "TextBoxMultiline" ? "InputTextMultiline" : t)) << " " << c->name << ";   // tasarım: " << StrOf(c, "Text", "") << "\n";
+        // TextBox = ImGui::InputText sarmalayıcısı (IMOD::InputText) — ad M2God sözlüğü
+        ctx.decls << "    IMOD::" << (t == "TextBox" ? "InputText" : (t == "TextBoxMultiline" ? "InputTextMultiline" : t)) << " " << c->name << ";   // tasarım: " << StrOf(c, "Text", "") << "\n";
+        // v7.4: metin kutuları Buffer'ı Value'dan doldurur — Reset'te buffer da
+        // tazelensin ki CloseForm sonrası ESKİ yazı ekranda kalmasın
+        if (t == "InputText" || t == "InputTextMultiline" || t == "TextBox" || t == "TextBoxMultiline")
+            ctx.resets << "    " << c->name << ".InitBuf = false;   // buffer yeniden dolar (Value'dan)\n";
         if (t == "InputText" || t == "TextBox") {
             auto it = c->events.find("EnterPressed");
             if (it != c->events.end() && !it->second.empty())
@@ -302,7 +314,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
             Bind(ctx, c, "Size = " + Vec2Arg(c->w, c->h));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "SelectionChanged") << "();\n";
-        ctx.decls << "    IGOD::" << t << " " << c->name << ";\n";
+        ctx.decls << "    IMOD::" << t << " " << c->name << ";\n";
     }
     else if (t == "ColorEdit4") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Renk"));
@@ -314,7 +326,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, std::string("NoInputs = ") + (c->GetB("AlphaPreview") ? "false" : "true"));   // canvas kipiyle aynı
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "ColorChanged") << "();\n";
-        ctx.decls << "    IGOD::ColorEdit4 " << c->name << ";\n";
+        ctx.decls << "    IMOD::ColorEdit4 " << c->name << ";\n";
     }
     else if (t == "ProgressBar") {
         Bind(ctx, c, "Value = " + FNum((float)atof(NumOf(c, "Value", "0.5").c_str())));
@@ -323,24 +335,24 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
                                         c->h ? c->h : (int)strtol(NumOf(c, "Height", "18").c_str(), nullptr, 10)));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Draw();\n";
-        ctx.decls << "    IGOD::ProgressBar " << c->name << ";\n";
+        ctx.decls << "    IMOD::ProgressBar " << c->name << ";\n";
     }
     else if (t == "Separator") {
-        // BOYUT UYGULA (W+H): gerçek ayraç — W×H dolgu çubuğu (IGOD::Separator).
+        // BOYUT UYGULA (W+H): gerçek ayraç — W×H dolgu çubuğu (IMOD::Separator).
         // Canvas AYNI çubuğu AddRectFilled ile çizer (WYSIWYG).
         Bind(ctx, c, "Size = " + FVec2(c->w ? c->w : (int)strtol(NumOf(c, "Width", "200").c_str(), nullptr, 10),
                                         c->h ? c->h : (int)strtol(NumOf(c, "Height", "2").c_str(), nullptr, 10)));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Draw();\n";
-        ctx.decls << "    IGOD::Separator " << c->name << ";\n";
+        ctx.decls << "    IMOD::Separator " << c->name << ";\n";
     }
     else if (t == "SeparatorText") {
-        // BOYUT UYGULA (W): çizgi w'ye kadar — IGOD::SeparatorText child-clip sarması.
+        // BOYUT UYGULA (W): çizgi w'ye kadar — IMOD::SeparatorText child-clip sarması.
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Bölüm"));
         Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Draw();\n";
-        ctx.decls << "    IGOD::SeparatorText " << c->name << ";\n";
+        ctx.decls << "    IMOD::SeparatorText " << c->name << ";\n";
     }
     else if (t == "Text" || t == "TextColored" || t == "BulletText" || t == "LabelText") {
         // kimliksiz çıktılar — ## soneki GÖRÜNÜR, bu yüzden düz metin (çakışma yok)
@@ -368,11 +380,11 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
             if (c->w > 0) ctx.body << "    ImGui::PopTextWrapPos();\n";
         }
         else if (t == "BulletText") {
-            // BOYUT UYGULA (W): kaydırma yok → etiket w'ye sığdırılır (IGOD aynı).
+            // BOYUT UYGULA (W): kaydırma yok → etiket w'ye sığdırılır (IMOD aynı).
             Bind(ctx, c, "Text = " + UPlain(StrOf(c, "Text", "Madde")));
             Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));
             ctx.body << "    " << c->name << ".Draw();\n";
-            ctx.decls << "    IGOD::BulletText " << c->name << ";\n";
+            ctx.decls << "    IMOD::BulletText " << c->name << ";\n";
         }
         else {
             // LabelText — BOYUT UYGULA (W): değer öğe genişliğinin sağ ucunda
@@ -399,7 +411,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
                                         c->h ? c->h : (int)strtol(NumOf(c, "Height", "120").c_str(), nullptr, 10)));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Draw();\n";
-        ctx.decls << "    IGOD::" << t << " " << c->name << ";\n";
+        ctx.decls << "    IMOD::" << t << " " << c->name << ";\n";
     }
     else if (t == "Panel") {
         // PANEL — WinForms Panel: kenarlıklı child bölge (ImGui::BeginChild).
@@ -413,7 +425,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         ctx.body << "    " << c->name << ".Begin();\n";
         for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) EmitCtrl(ctx, ch);
         ctx.body << "    " << c->name << ".End();\n";
-        ctx.decls << "    IGOD::Panel " << c->name << ";\n";
+        ctx.decls << "    IMOD::Panel " << c->name << ";\n";
     }
     else if (t == "ChildWindow") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Child"));   // ## sonekli: child kimliği benzersiz
@@ -424,7 +436,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         ctx.body << "    " << c->name << ".Begin();\n";
         for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) EmitCtrl(ctx, ch);
         ctx.body << "    " << c->name << ".End();\n";
-        ctx.decls << "    IGOD::ChildWindow " << c->name << ";\n";
+        ctx.decls << "    IMOD::ChildWindow " << c->name << ";\n";
     }
     else if (t == "GroupBox") {
         Bind(ctx, c, "Text = " + UPlain(StrOf(c, "Text", "Grup")));   // görünür başlık
@@ -435,19 +447,19 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         ctx.body << "    " << c->name << ".Begin();\n";
         for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) EmitCtrl(ctx, ch);
         ctx.body << "    " << c->name << ".End();\n";
-        ctx.decls << "    IGOD::GroupBox " << c->name << ";\n";
+        ctx.decls << "    IMOD::GroupBox " << c->name << ";\n";
     }
     else if (t == "CollapsingHeader" || t == "TreeNode") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", t == "CollapsingHeader" ? "Başlık" : "Düğüm"));
         Bind(ctx, c, std::string("DefaultOpen = ") + (c->GetB("DefaultOpen") ? "true" : "false"));
-        // BOYUT UYGULA (W): başlık w'lik child bölgeye sınırlanır (IGOD aynı).
+        // BOYUT UYGULA (W): başlık w'lik child bölgeye sınırlanır (IMOD aynı).
         Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    if (" << c->name << ".Begin()) {\n";
         for (Ctrl* ch : m.ChildrenOf(const_cast<Ctrl*>(c))) EmitCtrl(ctx, ch);
         ctx.body << "    }\n";
         ctx.body << "    " << c->name << ".End();   // child dengesi — her zaman\n";
-        ctx.decls << "    IGOD::" << t << " " << c->name << ";\n";
+        ctx.decls << "    IMOD::" << t << " " << c->name << ";\n";
     }
     else if (t == "TabBar") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Sekmeler"));   // ## sonekli tabbar kimliği
@@ -468,12 +480,12 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         }
         ctx.body << "    }\n";
         ctx.body << "    " << c->name << ".End();   // child dengesi — her zaman\n";
-        ctx.decls << "    IGOD::TabBar " << c->name << ";\n";
+        ctx.decls << "    IMOD::TabBar " << c->name << ";\n";
     }
     else if (t == "Popup") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Pencere"));    // modal başlığı + benzersiz kimlik
         ctx.body << "    " << c->name << ".Draw();\n";
-        ctx.decls << "    IGOD::ModalPopup " << c->name << ";\n";
+        ctx.decls << "    IMOD::ModalPopup " << c->name << ";\n";
     }
     else if (t == "Table") {
         Bind(ctx, c, "Text = " + ULabel(c, "Text", "Tablo"));      // ## sonekli tablo kimliği
@@ -488,7 +500,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Width = " + std::to_string(c->w > 0 ? c->w : 0));   // WYSIWYG genişlik
         ctx.body << "    ImGui::SetCursorPos(" << pos << ");\n";
         ctx.body << "    " << c->name << ".Draw();\n";
-        ctx.decls << "    IGOD::Table " << c->name << ";\n";
+        ctx.decls << "    IMOD::Table " << c->name << ";\n";
     }
     else if (t == "Menu") {
         std::string menus;
@@ -505,12 +517,17 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Menus = { " + menus + " }");
         Bind(ctx, c, "Commands = { " + cmds + " }");
         ctx.body << "    if (" << c->name << ".Draw()) " << HandlerOf(c->name, "MenuClick") << "();\n";
-        ctx.decls << "    IGOD::MenuBarWrap " << c->name << ";\n";
+        ctx.decls << "    IMOD::MenuBarWrap " << c->name << ";\n";
     }
     else if (t == "Timer") {
-        ctx.decls << "    IGOD::Timer " << c->name << ";   // Interval=" << StrOf(c, "Interval", "1000") << "ms\n";
+        ctx.decls << "    IMOD::Timer " << c->name << ";   // Interval=" << StrOf(c, "Interval", "1000") << "ms\n";
         ctx.initlist << "    " << c->name << ".Interval = " << INum(StrOf(c, "Interval", "1000"), 1000) << ";\n";
         ctx.initlist << "    " << c->name << ".Enabled = " << (c->GetB("Enabled") ? "true" : "false") << ";\n";
+        // v7.4: Interval/Enabled tasarım değerleri Reset'te de geri gelsin;
+        // Tick bağlama + Timers kaydı yalnız YAPICIDA (tekrar push_back = çift tik!)
+        ctx.resets  << "    " << c->name << ".Interval = " << INum(StrOf(c, "Interval", "1000"), 1000) << ";\n";
+        ctx.resets  << "    " << c->name << ".Enabled = " << (c->GetB("Enabled") ? "true" : "false") << ";\n";
+        ctx.resets  << "    " << c->name << ".accum = 0.0;   // sayaç da sıfırlansın\n";
         ctx.initlist << "    " << c->name << ".Tick = []{ " << HandlerOf(c->name, "Tick") << "(); };\n";
         ctx.initlist << "    Timers.push_back(&" << c->name << ");\n";
     }
@@ -518,7 +535,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         Bind(ctx, c, "Name = " + UPlain(StrOf(c, "Text", "Arial")));
         Bind(ctx, c, "Size = " + FNum((float)atof(NumOf(c, "Size", "18").c_str())));
         Bind(ctx, c, std::string("Bold = ") + (c->GetB("Bold") ? "true" : "false"));
-        ctx.decls << "    IGOD::FontRef " << c->name << ";\n";
+        ctx.decls << "    IMOD::FontRef " << c->name << ";\n";
     }
     else {
         ctx.body << "    /* bilinmeyen nesne: " << t << " " << c->name << " */\n";
@@ -540,7 +557,13 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
     o << "// " << formName << ".cpp — IMGUI_GOD_SSSTIER editöründen ÜRETİLDİ\n";
     o << "// SENKRON: Render() editör tarafından yeniden üretilir; işleyici\n";
     o << "// gövdeleri (aşağıda) SİZİNDİR — editör asla üzerine yazmaz.\n";
-    o << "#include \"" << formName << ".h\"\n\n";
+    o << "#include \"" << formName << ".h\"\n";
+    // v7.4: DİĞER formların başlıkları — Find("Form2") işaretçisini kendi tipine
+    // çevirip kontrollere erişmek (Form2* f2 = (Form2*)...g_app->Find("Form2"))
+    // Form1.cpp içinde DERLENSİN diye (kullanıcı ek include yazmak zorunda kalmasın)
+    for (auto& fo : forms::All())
+        if (fo.name != formName) o << "#include \"" << fo.name << ".h\"\n";
+    o << "\n";
     o << "//== IMGOD:INIT-BEGIN (editör üretimi — elle değiştirmeyin)\n";
     o << "void " << formName << "::Render() {\n";
     // ---- form stili (varsa) — canvas ile AYNI push dizisi (WYSIWYG) ----
@@ -560,8 +583,27 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
             _nStyleVar++;
         }
     }
-    o << "    ImGui::SetNextWindowSize(ImVec2(" << m.formW << ", " << m.formH << "), ImGuiCond_FirstUseEver);\n";
-    o << "    if (!ImGui::Begin(u8\"" << EscCppUtf8(title) << "\", nullptr, " << flags << ")) { ImGui::End();\n";
+    // v7.4 "Panel: VAR" → form KENDİ OS penceresi: tam ekran çizilir (pencere=form,
+    // başlık çubuğu OS'un — form Text'i), taşınamaz/boyutlanmaz; GotoForm geçişinde
+    // main.cpp pencereyi formun TASARIM boyutuna uyarlar.
+    // "Panel: YOK" → yüzen ImGui penceresi (v7.3 davranışı) — tasarım boyutuyla açılır.
+    const bool ownWin = forms::PanelApp();
+    if (ownWin) {
+        std::string ownFlags = flags;
+        if (ownFlags != "0") {
+            size_t bar = ownFlags.find('|');
+            ownFlags = (bar == std::string::npos) ? "" : ownFlags.substr(bar + 1);   // "0 | X" → "X"
+        } else ownFlags.clear();
+        o << "    ImGui::SetNextWindowPos(ImVec2(0, 0));\n";
+        o << "    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);\n";
+        o << "    if (!ImGui::Begin(u8\"" << EscCppUtf8(title) << "\", nullptr, "
+          << (ownFlags.empty() ? std::string("") : ownFlags + " | ")
+          << "ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | "
+             "ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus)) { ImGui::End();\n";
+    } else {
+        o << "    ImGui::SetNextWindowSize(ImVec2(" << m.formW << ", " << m.formH << "), ImGuiCond_FirstUseEver);\n";
+        o << "    if (!ImGui::Begin(u8\"" << EscCppUtf8(title) << "\", nullptr, " << flags << ")) { ImGui::End();\n";
+    }
     if (_nStyleVar > 0) o << "        ImGui::PopStyleVar(" << _nStyleVar << ");\n";
     if (_nStyleCol > 0) o << "        ImGui::PopStyleColor(" << _nStyleCol << ");\n";
     o << "        return; }\n";
@@ -597,7 +639,8 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
                     for (auto& fo : forms::All())
                         if (fo.name != formName) { other = fo.name; break; }
                     if (!other.empty())
-                        o << "    // Form geçişi: IGOD::g_app->GotoForm(\"" << other << "\");  // diğerlerini kapatır, " << other << "'yi açar\n";
+                        o << "    // Form geçişi: IMOD::g_app->GotoForm(\"" << other << "\");  // diğerlerini kapatır, " << other << "'yi açar\n"
+                           << "    // Tam kapatma: IMOD::g_app->CloseForm(\"" << other << "\");  // tekrar açınca SIFIRLANIR\n";
                 }
                 o << "}\n\n";
             }
@@ -629,6 +672,16 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
     o << ctx.initlist.str();
     o << "}\n";
     o << formName << "::~" << formName << "() {}\n";
+    // v7.4 — CloseForm("Form") bu gövdeyi çağırır: TÜM nesneler tasarım değerine
+    // döner (TextBox yazısı silinir, ComboBox seçimi sıfırlanır...). Formu TAM
+    // kapatıp yeniden doğurmak = bu gövde + OnLoad yeniden çalışması.
+    {
+        std::string rb = ctx.resets.str();
+        o << "void " << formName << "::Reset() {\n";
+        if (!rb.empty()) o << rb;
+        else o << "    // (formda durumlu nesne yok — sıfırlanacak bir şey de yok)\n";
+        o << "}\n";
+    }
     if (prev && !prev->onLoadBody.empty())
         o << prev->onLoadBody;            // kullanıcının OnLoad gövdesi — korunur
     else
@@ -643,7 +696,7 @@ std::string EmitFormH(const std::string& formName, const Model& m, const PrevCod
     std::ostringstream o;
     o << "// " << formName << ".h — IMGUI_GOD_SSSTIER editöründen ÜRETİLDİ\n";
     o << "#pragma once\n#include \"Global.h\"\n\n";
-    o << "struct " << formName << " : IGOD::FormBase {\n";
+    o << "struct " << formName << " : IMOD::FormBase {\n";
     // nesneler — decl string'ini topla (render emit etmeden sadece decls doldurmak için
     // ayrı bir ctx ile tarama)
     EmitCtx dctx;
@@ -680,6 +733,7 @@ std::string EmitFormH(const std::string& formName, const Model& m, const PrevCod
         }
     }
     o << "    void OnLoad() override;\n";
+    o << "    void Reset() override;   // v7.4: CloseForm çağırır — tasarım durumuna döner\n";
     o << "    " << formName << "();\n";
     o << "    ~" << formName << "() override;   // vtable bu TU'da bağlanır\n";
     o << "    void Render() override;\n";
@@ -688,12 +742,14 @@ std::string EmitFormH(const std::string& formName, const Model& m, const PrevCod
 }
 
 // ---------------------------------------------------------------------------
-//  Global.h — IGOD SDK (M2God sarmalayıcı ruhu, ImGui evreni)
+//  Global.h — IMOD SDK (v7.4 adı; IMOD eski ad) (M2God sarmalayıcı ruhu, ImGui evreni)
 std::string EmitGlobalH() {
     return R"IGODSDK(// ============================================================================
-// Global.h — IGOD SDK v1 (IMGUI GOD SSS TIER)
+// Global.h — IMOD SDK v2 (IMGUI GOD SSS TIER — API adı: IMOD, v7.4)
 // WinForms benzeri sözdizimiyle ImGui nesneleri: button1->Text, slider1->Value
 // Tema paletleri (GOD OPS / Midnight Steel / Ammo Tan), Timer, çok formlu runtime.
+// v7.4: IGOD → IMOD yeniden adlandırıldı (eski IGOD:: adı alias olarak yaşar),
+//       CloseForm (tam kapatma — state sıfırlanır), Panel:VAR (kendi penceresi) modu.
 // ImGui >= 1.90 ile derlenir (ürün 1.91.8 ile test edildi).
 // ============================================================================
 #pragma once
@@ -705,7 +761,7 @@ std::string EmitGlobalH() {
 #include <functional>
 #include <cmath>
 
-namespace IGOD {
+namespace IMOD {
 
 // —— ortak yardımcı ———————————————————————————————————————————————————
 // etiketi avail genişliğine sığdır (taşarsa "..." ile kısalt, UTF-8 güvenli).
@@ -802,7 +858,7 @@ struct SliderFloat {
     SliderFloat(const std::string& t, float v, float mn, float mx) : Text(t), Value(v), Min(mn), Max(mx) {}
     bool Draw() {
         // 6. TUR: yükseklik FramePadding ölçeklemesi — editör canvas'ı aynı
-        // dönüşümü uygular (WYSIWYG). IGOD::PushFrameHeight yardımcısı ortak.
+        // dönüşümü uygular (WYSIWYG). IMOD::PushFrameHeight yardımcısı ortak.
         bool padPush = PushFrameHeight(Height);
         if (Width > 0) ImGui::SetNextItemWidth(Width);
         bool ch = ImGui::SliderFloat(Text.c_str(), &Value, Min, Max, Format.c_str());
@@ -1202,26 +1258,52 @@ struct Timer {
 };
 // —— form temeli + uygulama kütüğü --------------------------------------------
 // v7.3: Name alanı + ada göre form arama/açma — formlar arası geçiş:
-//   IGOD::g_app->GotoForm("Form2");  → diğerlerini kapatır, Form2'yi açar
-//   IGOD::g_app->ShowForm("Form2");  → Form2'yi açar (diğerleri açık kalır)
-//   IGOD::g_app->HideForm("Form1");  → Form1'i kapatır
+//   IMOD::g_app->GotoForm("Form2");  → diğerlerini kapatır, Form2'yi açar (geçiş)
+//   IMOD::g_app->ShowForm("Form2");  → Form2'yi açar (diğerleri açık kalır)
+//   IMOD::g_app->HideForm("Form1");  → yalnız Form1'i gizler (state HATIRLANIR)
+// v7.4:
+//   IMOD::g_app->CloseForm("Form2"); → Form2'yi TAMAMEN kapatır — bir daha
+//                                     açıldığında tasarım durumundan başlar
+//                                     (TextBox'a yazdığın yazı SİLİNİR)
+//   IMOD::g_app->Find("Form2");      → FormBase* (İŞARETÇİ döner, integer değil!)
+//                                     kendi tipine çevirip kontrollere erişirsin:
+//                                       Form2* f2 = (Form2*)IMOD::g_app->Find("Form2");
+//                                       if (f2) f2->textBox1.Value = u8"selam";
 struct FormBase {
     const char* Name = "";     // form adı ("Form1") — ShowForm/GotoForm aramasında
+    int DesignW = 430, DesignH = 460;   // tasarım boyutu (Panel:VAR — pencere boyutu)
+    const char* Title = "";    // tasarım başlığı (Panel:VAR — pencere başlığı)
     bool Loaded = false;
     bool Visible = false;
     std::vector<Timer*> Timers;
     virtual ~FormBase() {}
     virtual void Render() = 0;
     virtual void OnLoad() {}
+    virtual void Reset() {}                 // v7.4: tasarım durumuna döner (CloseForm çağırır)
     void TickTimers(float dtSec) {
         for (auto* t : Timers) t->FrameTick(dtSec);
     }
     void Show() { Visible = true; Loaded = false; }
-    void Hide() { Visible = false; }
+    void Hide() { Visible = false; }        // gizle — state yerinde kalır
+    void Close() {                          // v7.4: TAM kapatma — state sıfırlanır
+        Visible = false;
+        Loaded = false;
+        Reset();
+    }
 };
 struct App {
     std::vector<FormBase*> Forms;
+    // v7.4 "Panel: VAR" — form kendi OS penceresinde: geçişte pencereyi
+    // formun tasarım boyutuna/başlığına uyarlar (main.cpp bağlar)
+    bool OwnWindow = false;
+    void (*HostResize)(int w, int h) = nullptr;
+    void (*HostTitle)(const char* t) = nullptr;
     void Register(FormBase* f) { Forms.push_back(f); }
+    void SyncHost(FormBase* f) {              // Panel:VAR — pencereyi forma uydur
+        if (!OwnWindow || !f) return;
+        if (HostResize) HostResize(f->DesignW, f->DesignH);
+        if (HostTitle)  HostTitle(f->Title && *f->Title ? f->Title : f->Name);
+    }
     void Frame(float dtSec) {
         for (auto* f : Forms) {
             if (!f->Visible) continue;
@@ -1237,14 +1319,19 @@ struct App {
         for (auto* f : Forms) if (f->Name && strcmp(f->Name, name) == 0) return f;
         return nullptr;
     }
-    void ShowForm(const char* name) { FormBase* f = Find(name); if (f) f->Show(); }
+    void ShowForm(const char* name) { FormBase* f = Find(name); if (f) { f->Show(); SyncHost(f); } }
     void HideForm(const char* name) { FormBase* f = Find(name); if (f) f->Hide(); }
+    // v7.4 — TAM kapatma: gizler + tasarım durumuna sıfırlar (TextBox yazısı,
+    // CheckBox durumu... silinir; bir daha Show/ShowForm/GotoForm ile açılınca
+    // form İLK GÜNKÜ haliyle gelir ve OnLoad yeniden çalışır)
+    void CloseForm(const char* name) { FormBase* f = Find(name); if (f) f->Close(); }
     // FORMLAR ARASI GEÇİŞ: diğer tüm formları kapatır, verilen formu açar
     // (WinForms'taki this->Hide(); form2->Show(); ikilisinin tek satırlısı)
     void GotoForm(const char* name) {
         FormBase* f = Find(name); if (!f) return;
         for (auto* o : Forms) if (o != f) o->Hide();
         f->Show();
+        SyncHost(f);
     }
 };
 extern App* g_app;
@@ -1283,7 +1370,10 @@ void ApplyGodOpsTheme();
 void ApplyMidnightSteelTheme();
 void ApplyAmmoTanTheme();
 
-} // namespace IGOD
+} // namespace IMOD
+// v7.4: IGOD → IMOD yeniden adlandırma — eski kodunuz (IGOD::g_app->...)
+// arıza vermeden derlenmeye devam etsin diye eski ad takma ad olarak kalır:
+namespace IGOD = IMOD;
 )IGODSDK";
 }
 
@@ -1293,7 +1383,7 @@ static const char* kBackendMain[] = {
 // ---- dx11 (varsayılan) ----
 R"MAINDX11(// main.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 11)
 #include "Global.h"
-#include "Form1.h"
+#include "__STARTFORM__.h"
 #include "imgui/backends/imgui_impl_win32.h"
 #include "imgui/backends/imgui_impl_dx11.h"
 #include <d3d11.h>
@@ -1354,31 +1444,55 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
-IGOD::App* IGOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+static HWND g_mainHwnd = nullptr;
+// v7.4 "Panel: VAR": GotoForm/ShowForm geçişinde OS penceresini formun
+// TASARIM boyutuna ve başlığına uyarlar (kendi penceresi modu)
+static void HostResizeCB(int w, int h) {
+    if (!g_mainHwnd || w <= 0 || h <= 0) return;
+    RECT wr = { 0, 0, w, h };
+    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
+    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+                 SWP_NOMOVE | SWP_NOZORDER);
+}
+static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
-    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMGodApp", nullptr };
+    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
-    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMGUI GOD SSS TIER — Uygulama", WS_OVERLAPPEDWINDOW,
-        100, 100, 1280, 800, nullptr, nullptr, wc.hInstance, nullptr);
+    // v7.4: açılış penceresi TASARIM boyutunda — istemci alanı = açılış formunun
+    // boyutu (Panel: VAR); Panel: YOK modunda 1280x800 konak penceresi
+    RECT appRect = { 0, 0, __APPW__, __APPH__ };
+    AdjustWindowRect(&appRect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMOD — Uygulama", WS_OVERLAPPEDWINDOW,
+        100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
+    g_mainHwnd = hwnd;
     if (!CreateDevice(hwnd)) { MessageBoxW(hwnd, L"D3D11 cihazı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    IGOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
+    IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;   // v7.4: imgui.ini YOK → her açılışta TASARIM boyutu (WYSIWYG)
     __THEMECALL__
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_dev, g_ctx);
 
-    IGOD::App app;
-    IGOD::g_app = &app;
-    Form1 form1;             // başlangıç formu (listeden ilk)
-    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
-    app.Register(&form1);
-    form1.Show();
+    IMOD::App app;
+    IMOD::g_app = &app;
+    app.OwnWindow = __OWNWINDOW__;      // v7.4 "Panel: VAR" → form KENDİ penceresinde
+    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
+    app.HostTitle = HostTitleCB;
+    __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
+    __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
+    __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:VAR pencere boyutu)
+    __STARTVAR__.DesignH = __STARTH__;
+    __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:VAR → pencere başlığı
+    app.Register(&__STARTVAR__);
+    __STARTVAR__.Show();
+    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -1418,7 +1532,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 // ---- dx9 ----
 R"MAINDX9(// main.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 9)
 #include "Global.h"
-#include "Form1.h"
+#include "__STARTFORM__.h"
 #include "imgui/backends/imgui_impl_win32.h"
 #include "imgui/backends/imgui_impl_dx9.h"
 #include <d3d9.h>
@@ -1461,31 +1575,55 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
-IGOD::App* IGOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+static HWND g_mainHwnd = nullptr;
+// v7.4 "Panel: VAR": GotoForm/ShowForm geçişinde OS penceresini formun
+// TASARIM boyutuna ve başlığına uyarlar (kendi penceresi modu)
+static void HostResizeCB(int w, int h) {
+    if (!g_mainHwnd || w <= 0 || h <= 0) return;
+    RECT wr = { 0, 0, w, h };
+    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
+    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+                 SWP_NOMOVE | SWP_NOZORDER);
+}
+static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
-    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMGodApp", nullptr };
+    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
-    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMGUI GOD SSS TIER — Uygulama", WS_OVERLAPPEDWINDOW,
-        100, 100, 1280, 800, nullptr, nullptr, wc.hInstance, nullptr);
+    // v7.4: açılış penceresi TASARIM boyutunda — istemci alanı = açılış formunun
+    // boyutu (Panel: VAR); Panel: YOK modunda 1280x800 konak penceresi
+    RECT appRect = { 0, 0, __APPW__, __APPH__ };
+    AdjustWindowRect(&appRect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMOD — Uygulama", WS_OVERLAPPEDWINDOW,
+        100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
+    g_mainHwnd = hwnd;
     if (!CreateDeviceD3D(hwnd)) { MessageBoxW(hwnd, L"D3D9 cihazı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    IGOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
+    IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;   // v7.4: imgui.ini YOK → her açılışta TASARIM boyutu (WYSIWYG)
     __THEMECALL__
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX9_Init(g_dev);
 
-    IGOD::App app;
-    IGOD::g_app = &app;
-    Form1 form1;
-    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
-    app.Register(&form1);
-    form1.Show();
+    IMOD::App app;
+    IMOD::g_app = &app;
+    app.OwnWindow = __OWNWINDOW__;      // v7.4 "Panel: VAR" → form KENDİ penceresinde
+    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
+    app.HostTitle = HostTitleCB;
+    __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
+    __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
+    __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:VAR pencere boyutu)
+    __STARTVAR__.DesignH = __STARTH__;
+    __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:VAR → pencere başlığı
+    app.Register(&__STARTVAR__);
+    __STARTVAR__.Show();
+    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -1515,7 +1653,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 // ---- dx10 ----
 R"MAINDX10(// main.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 10)
 #include "Global.h"
-#include "Form1.h"
+#include "__STARTFORM__.h"
 #include "imgui/backends/imgui_impl_win32.h"
 #include "imgui/backends/imgui_impl_dx10.h"
 #include <d3d10_1.h>
@@ -1568,31 +1706,55 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
-IGOD::App* IGOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+static HWND g_mainHwnd = nullptr;
+// v7.4 "Panel: VAR": GotoForm/ShowForm geçişinde OS penceresini formun
+// TASARIM boyutuna ve başlığına uyarlar (kendi penceresi modu)
+static void HostResizeCB(int w, int h) {
+    if (!g_mainHwnd || w <= 0 || h <= 0) return;
+    RECT wr = { 0, 0, w, h };
+    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
+    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+                 SWP_NOMOVE | SWP_NOZORDER);
+}
+static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
-    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMGodApp", nullptr };
+    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
-    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMGUI GOD SSS TIER — Uygulama", WS_OVERLAPPEDWINDOW,
-        100, 100, 1280, 800, nullptr, nullptr, wc.hInstance, nullptr);
+    // v7.4: açılış penceresi TASARIM boyutunda — istemci alanı = açılış formunun
+    // boyutu (Panel: VAR); Panel: YOK modunda 1280x800 konak penceresi
+    RECT appRect = { 0, 0, __APPW__, __APPH__ };
+    AdjustWindowRect(&appRect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMOD — Uygulama", WS_OVERLAPPEDWINDOW,
+        100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
+    g_mainHwnd = hwnd;
     if (!CreateDeviceD3D(hwnd)) { MessageBoxW(hwnd, L"D3D10 cihazı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    IGOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
+    IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;   // v7.4: imgui.ini YOK → her açılışta TASARIM boyutu (WYSIWYG)
     __THEMECALL__
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX10_Init(g_dev);
 
-    IGOD::App app;
-    IGOD::g_app = &app;
-    Form1 form1;
-    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
-    app.Register(&form1);
-    form1.Show();
+    IMOD::App app;
+    IMOD::g_app = &app;
+    app.OwnWindow = __OWNWINDOW__;      // v7.4 "Panel: VAR" → form KENDİ penceresinde
+    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
+    app.HostTitle = HostTitleCB;
+    __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
+    __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
+    __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:VAR pencere boyutu)
+    __STARTVAR__.DesignH = __STARTH__;
+    __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:VAR → pencere başlığı
+    app.Register(&__STARTVAR__);
+    __STARTVAR__.Show();
+    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -1635,11 +1797,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 // ---- opengl3 ----
 R"MAINGL3(// main.cpp — IMGUI_GOD_SSSTIER üretimi (OpenGL 3)
 #include "Global.h"
-#include "Form1.h"
+#include "__STARTFORM__.h"
 #include "imgui/backends/imgui_impl_win32.h"
 #include "imgui/backends/imgui_impl_opengl3.h"
 #include <tchar.h>
 #include <windows.h>
+#include <GL/gl.h>   // v7.4: glViewport/glClearColor için (eski şablonda eksikti)
 #pragma comment(lib, "opengl32.lib")
 
 extern LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -1668,31 +1831,55 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
-IGOD::App* IGOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+static HWND g_mainHwnd = nullptr;
+// v7.4 "Panel: VAR": GotoForm/ShowForm geçişinde OS penceresini formun
+// TASARIM boyutuna ve başlığına uyarlar (kendi penceresi modu)
+static void HostResizeCB(int w, int h) {
+    if (!g_mainHwnd || w <= 0 || h <= 0) return;
+    RECT wr = { 0, 0, w, h };
+    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
+    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+                 SWP_NOMOVE | SWP_NOZORDER);
+}
+static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
-    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMGodApp", nullptr };
+    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
-    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMGUI GOD SSS TIER — Uygulama", WS_OVERLAPPEDWINDOW,
-        100, 100, 1280, 800, nullptr, nullptr, wc.hInstance, nullptr);
+    // v7.4: açılış penceresi TASARIM boyutunda — istemci alanı = açılış formunun
+    // boyutu (Panel: VAR); Panel: YOK modunda 1280x800 konak penceresi
+    RECT appRect = { 0, 0, __APPW__, __APPH__ };
+    AdjustWindowRect(&appRect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(0L, wc.lpszClassName, L"IMOD — Uygulama", WS_OVERLAPPEDWINDOW,
+        100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
+    g_mainHwnd = hwnd;
     if (!CreateGL(hwnd)) { MessageBoxW(hwnd, L"OpenGL bağlamı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    IGOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
+    IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;   // v7.4: imgui.ini YOK → her açılışta TASARIM boyutu (WYSIWYG)
     __THEMECALL__
     ImGui_ImplWin32_InitForOpenGL(hwnd);
     ImGui_ImplOpenGL3_Init();
 
-    IGOD::App app;
-    IGOD::g_app = &app;
-    Form1 form1;
-    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
-    app.Register(&form1);
-    form1.Show();
+    IMOD::App app;
+    IMOD::g_app = &app;
+    app.OwnWindow = __OWNWINDOW__;      // v7.4 "Panel: VAR" → form KENDİ penceresinde
+    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
+    app.HostTitle = HostTitleCB;
+    __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
+    __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
+    __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:VAR pencere boyutu)
+    __STARTVAR__.DesignH = __STARTH__;
+    __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:VAR → pencere başlığı
+    app.Register(&__STARTVAR__);
+    __STARTVAR__.Show();
+    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -1727,12 +1914,52 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 )MAINGL3",
 };
 
+static std::string LowerFirst(std::string s) {
+    if (!s.empty()) s[0] = (char)tolower((unsigned char)s[0]);
+    return s;
+}
+
 std::string EmitMainCpp() {
     std::string s = kBackendMain[g_settings.backend];
     std::string themeCall = theme::GenThemeApiCall(g_settings.themeId);
     size_t p;
     while ((p = s.find("__THEMECALL__")) != std::string::npos)
         s.replace(p, 13, themeCall.empty() ? "ImGui::StyleColorsDark();" : "    " + themeCall);
+    // v7.4 — açılış formu + panel modu yer tutucuları:
+    //   __STARTFORM__/__STARTVAR__ : editörde "açılış formu" işaretlenen form
+    //   __STARTW__/__STARTH__      : o formun TASARIM boyutu (WYSIWYG açılış)
+    //   __STARTTITLE__             : o formun başlığı (Panel:VAR → pencere başlığı)
+    //   __OWNWINDOW__              : "Panel: VAR" mı (form kendi OS penceresinde)
+    //   __APPW__/__APPH__          : pencere istemci boyutu (VAR: tasarım / YOK: 1280x800)
+    {
+        int si = forms::StartupIndex();
+        forms::FormEntry* sf = forms::At(si >= 0 ? (size_t)si : 0);
+        if (!sf) sf = forms::At(0);
+        std::string sname = sf ? sf->name : "Form1";
+        std::string svar = LowerFirst(sname);
+        int sw = 430, sh = 460;
+        std::string stitle = sname;
+        if (sf) {
+            sw = sf->model.formW;  sh = sf->model.formH;
+            auto it = sf->model.formProps.find("Text");
+            if (it != sf->model.formProps.end() && !it->second.empty()) stitle = it->second;
+        }
+        if (sw < 200) sw = 200;
+        if (sh < 120) sh = 120;
+        bool own = forms::PanelApp();
+        auto Put = [&s](const std::string& ph, const std::string& val) {
+            size_t q;
+            while ((q = s.find(ph)) != std::string::npos) s.replace(q, ph.size(), val);
+        };
+        Put("__STARTFORM__", sname);
+        Put("__STARTVAR__", svar);
+        Put("__STARTW__", std::to_string(sw));
+        Put("__STARTH__", std::to_string(sh));
+        Put("__STARTTITLE__", EscCppUtf8(stitle));
+        Put("__OWNWINDOW__", own ? "true" : "false");
+        Put("__APPW__", std::to_string(own ? sw : 1280));
+        Put("__APPH__", std::to_string(own ? sh : 800));
+    }
     return s;
 }
 
@@ -1939,12 +2166,14 @@ std::string EmitMingwScript(const std::string& pn) {
     bool sdk = g_settings.useSdk && !SdkRootNow().empty();
     const char* backendFlag = "-ld3d11 -ldxgi -ld3dcompiler";
     std::string implFile = "imgui_impl_dx11.cpp";
+    // v7.4: imgui_impl_win32.cpp HER backend'le derlenir → -ldwmapi hepsinde
+    // (dx12 "DwmEnableBlurBehindWindow tanımsız" bağlama hatası böylece giderildi)
     switch ((EditorBackend)g_settings.backend) {
-    case EditorBackend::DX9: backendFlag = "-ld3d9 -ld3dcompiler"; implFile = "imgui_impl_dx9.cpp"; break;
-    case EditorBackend::DX10: backendFlag = "-ld3d10 -ld3dcompiler -ldxgi"; implFile = "imgui_impl_dx10.cpp"; break;
+    case EditorBackend::DX9: backendFlag = "-ld3d9 -ld3dcompiler -ldwmapi"; implFile = "imgui_impl_dx9.cpp"; break;
+    case EditorBackend::DX10: backendFlag = "-ld3d10 -ld3dcompiler -ldxgi -ldwmapi"; implFile = "imgui_impl_dx10.cpp"; break;
     case EditorBackend::DX11: backendFlag = "-ld3d11 -ldxgi -ld3dcompiler -ldwmapi"; implFile = "imgui_impl_dx11.cpp"; break;
-    case EditorBackend::DX12: backendFlag = "-ld3d12 -ldxgi -ld3dcompiler"; implFile = "imgui_impl_dx12.cpp"; break;
-    case EditorBackend::OPENGL3: backendFlag = "-lopengl32"; implFile = "imgui_impl_opengl3.cpp"; break;
+    case EditorBackend::DX12: backendFlag = "-ld3d12 -ldxgi -ld3dcompiler -ldwmapi"; implFile = "imgui_impl_dx12.cpp"; break;
+    case EditorBackend::OPENGL3: backendFlag = "-lopengl32 -ldwmapi"; implFile = "imgui_impl_opengl3.cpp"; break;
     }
     std::ostringstream o;
     o << "#!/bin/bash\n# IMGUI_GOD_SSSTIER uretimi - MinGW/GCC/clang bagimsiz derleme (x64)\n";
@@ -1984,10 +2213,6 @@ std::string EmitMingwScript(const std::string& pn) {
 
 // ---------------------------------------------------------------------------
 //  ImGui SDK kopyalama (exe yanındaki imgui/ klasöründen)
-static std::string LowerFirst(std::string s) {
-    if (!s.empty()) s[0] = (char)tolower((unsigned char)s[0]);
-    return s;
-}
 bool CopyImGuiSdk(const std::string& destRoot) {
     // ImGui SDK konumu: exe yanı VEYA exe'nin üst klasörlerinde (Bin/.. gibi)
     std::string src;
@@ -2101,21 +2326,38 @@ bool EmitProject(const std::string& folder) {
             for (size_t p2 = 0; (p2 = mc.find("imgui/backends/imgui_impl_", p2)) != std::string::npos; )
                 mc.replace(p2, strlen("imgui/backends/"), "");
         }
+        // v7.4: açılış formu ana şablonda ZATEN var (__STARTFORM__) — buraya
+        // yalnız DİĞER formlar eklenir; açılış hangi indekste olursa olsun her
+        // form TAM BİR KEZ kaydedilir (eski kod hep Form1'i şablon, 1..n'yi
+        // ekleme yapıyordu → açılış formu Form2 olunca ÇİFT kayıt olurdu)
+        int startIdx = (int)forms::StartupIndex();
+        if (startIdx < 0 || startIdx >= (int)forms::Count()) startIdx = 0;
         if (forms::Count() > 1) {
-            std::string incs, decls, regs;
-            for (size_t i = 1; i < forms::Count(); i++) {
+            std::string incs, decls, regs, firstOther;
+            for (size_t i = 0; i < forms::Count(); i++) {
+                if ((int)i == startIdx) continue;          // açılış formu şablonda
                 auto& f = *forms::At(i);
+                if (firstOther.empty()) firstOther = f.name;
+                std::string ttl = f.name;
+                auto tit = f.model.formProps.find("Text");
+                if (tit != f.model.formProps.end() && !tit->second.empty()) ttl = tit->second;
+                int fw2 = f.model.formW > 0 ? f.model.formW : 430;
+                int fh2 = f.model.formH > 0 ? f.model.formH : 460;
                 incs += "#include \"" + f.name + ".h\"\n";
                 decls += "    " + f.name + " " + LowerFirst(f.name) + ";\n";
-                regs += "    " + LowerFirst(f.name) + ".Name = \"" + f.name + "\";   // v7.3: GotoForm/ShowForm ada göre bulur\n"
+                regs += "    " + LowerFirst(f.name) + ".Name = \"" + f.name + "\";   // GotoForm/ShowForm ada göre bulur\n"
+                        "    " + LowerFirst(f.name) + ".DesignW = " + std::to_string(fw2) + ";  "
+                        + LowerFirst(f.name) + ".DesignH = " + std::to_string(fh2) + ";  "
+                        + LowerFirst(f.name) + ".Title = u8\"" + EscCppUtf8(ttl) + "\";   // Panel:VAR — pencere başlığı\n"
                         "    app.Register(&" + LowerFirst(f.name) + ");\n";
             }
-            size_t p = mc.find("#include \"Form1.h\"");
+            std::string anchorInc = "#include \"" + std::string(forms::At((size_t)startIdx) ? forms::At((size_t)startIdx)->name : "Form1") + ".h\"";
+            size_t p = mc.find(anchorInc);
             if (p != std::string::npos) mc.insert(p, incs);
-            p = mc.find("    IGOD::App app;");
-            if (p != std::string::npos) mc.insert(p + strlen("    IGOD::App app;"), "\n" + decls + regs +
-                "    // v7.3 formlar arası geçiş (herhangi bir olay işleyiciden):\n"
-                "    //   IGOD::g_app->GotoForm(\"" + forms::At(1)->name + "\");  // diğerlerini kapatır, " + forms::At(1)->name + "'yi açar");
+            p = mc.find("    IMOD::App app;");
+            if (p != std::string::npos) mc.insert(p + strlen("    IMOD::App app;"), "\n" + decls + regs +
+                "    // formlar arası geçiş (herhangi bir olay işleyiciden):\n"
+                "    //   IMOD::g_app->GotoForm(\"" + firstOther + "\");  // diğerlerini kapatır, " + firstOther + "'yi açar");
         }
         // imza satırı hesapla + başa göm
         std::string sig = "//== IMGOD:MAIN-SIG ";
@@ -2123,10 +2365,32 @@ bool EmitProject(const std::string& folder) {
         sig += " theme=" + std::to_string(g_settings.themeId);
         sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
         sig += " vs=" + std::to_string(g_settings.vsYear);
-        sig += " fw=2";   // v7.3 çerçeve sürümü — fw farklıysa main.cpp yenilenir (Name kayıtları gelir)
+        sig += " fw=3";   // v7.4 çerçeve sürümü — IMOD adı, Panel/açılış formu, ini yok
+                             // (fw farklıysa main.cpp yenilenir — eski IMOD'lu dosya güncellenir)
+        sig += " panel=" + std::string(forms::PanelApp() ? "1" : "0");
+        sig += " startup=" + std::string(forms::At((size_t)startIdx) ? forms::At((size_t)startIdx)->name : "Form1");
         sig += " forms=";
         for (size_t i = 0; i < forms::Count(); i++)
             sig += (i ? "," : "") + forms::At(i)->name;
+        // v7.4: form BOYUTLARI da imzada — boyut değişince main.cpp yenilensin
+        // (appRect = açılış formunun tasarım boyutu; DesignW/H atamaları).
+        // "960x696 yaptım ama pencere eski boyutta açılıyor" kalıntısı olmasın.
+        sig += " sizes=";
+        for (size_t i = 0; i < forms::Count(); i++) {
+            auto* fe = forms::At(i);
+            sig += (i ? "," : "") + std::to_string(fe->model.formW) + "x" + std::to_string(fe->model.formH);
+        }
+        // açılış formunun BAŞLIĞI da imzada (Panel:VAR'da pencere başlığıdır)
+        {
+            auto* sf2 = forms::At((size_t)startIdx);
+            std::string ttl = sf2 ? sf2->name : "Form1";
+            if (sf2) {
+                auto tit = sf2->model.formProps.find("Text");
+                if (tit != sf2->model.formProps.end() && !tit->second.empty()) ttl = tit->second;
+            }
+            for (auto& ch : ttl) if ((unsigned char)ch < 0x20) ch = ' ';
+            sig += " title=" + ttl;
+        }
         std::string mainPath = JoinPathA(projDir, "main.cpp");
         std::string old;
         bool keep = false;
@@ -2201,11 +2465,31 @@ bool EmitProject(const std::string& folder) {
     rd += "\n";
     rd += "SENKRON: editördeki her değişiklik otomatik bu klasöre yazılır (Render blokları\n";
     rd += "güncellenir, işleyici gövdeleriniz korunur). Çift tık = VS'de işleyiciye gider.\n\n";
-    rd += "Formlar arası geçiş (v7.3) — herhangi bir olay işleyiciden:\n";
-    rd += "  IGOD::g_app->GotoForm(\"Form2\");  // diğer formları kapatır, Form2'yi açar\n";
-    rd += "  IGOD::g_app->ShowForm(\"Form2\");  // Form2'yi açar (diğerleri açık kalır)\n";
-    rd += "  IGOD::g_app->HideForm(\"Form1\");  // Form1'i kapatır\n";
-    rd += "  IGOD::FormBase* f = IGOD::g_app->Find(\"Form2\");  // forma erişim\n";
+    // v7.4: açılış formu + panel modu bilgisi
+    {
+        int sidx = (int)forms::StartupIndex();
+        forms::FormEntry* sfm = (sidx >= 0 && sidx < (int)forms::Count()) ? forms::At((size_t)sidx) : nullptr;
+        rd += std::string("Açılış formu: ") + (sfm ? sfm->name : "Form1") + "  (editörde form listesinde sağ tık → 'Açılış formu yap')\n";
+        rd += std::string("Pencere modu: ") + (forms::PanelApp() ? "Panel: VAR — uygulama formun KENDİ penceresinde, tasarım boyutunda açılır" : "Panel: YOK — formlar 'IMOD — Uygulama' paneli içinde yüzen pencereler") + "\n\n";
+    }
+    rd += "Formlar arası geçiş — herhangi bir olay işleyiciden (API adı v7.4: IMOD):\n";
+    rd += "  IMOD::g_app->GotoForm(\"Form2\");   // diğer formları kapatır, Form2'yi açar (geçiş)\n";
+    rd += "  IMOD::g_app->ShowForm(\"Form2\");   // Form2'yi açar (diğerleri açık kalır)\n";
+    rd += "  IMOD::g_app->HideForm(\"Form1\");   // Form1'i gizler — DURUM HATIRLANIR (TextBox yazısı kalır)\n";
+    rd += "  IMOD::g_app->CloseForm(\"Form2\");  // Form2'yi TAM kapatır — tekrar açınca SIFIRLANIR\n";
+    rd += "                                      // (TextBox'a yazdığın silinir, OnLoad yeniden çalışır)\n\n";
+    rd += "Find(\"Form2\") → FormBase* DÖNER (işaretçi/pointer — integer DEĞİL!):\n";
+    rd += "  // 1) Formun kendi tipine çevirip kontrollere eriş (asıl kullanım):\n";
+    rd += "  Form2* f2 = (Form2*)IMOD::g_app->Find(\"Form2\");\n";
+    rd += "  if (f2) {\n";
+    rd += "      f2->textBox1.Value = u8\"Form1'den mesaj\";  // Form2'deki TextBox'a yaz\n";
+    rd += "      f2->textBox1.InitBuf = false;               // (yazı hemen yansısın)\n";
+    rd += "      strcpy(f2->textBox1.Buf, \"...\");           // ya da buffer'ı doğrudan\n";
+    rd += "      f2->button1_Click();                        // Form2'nin olayını çağır\n";
+    rd += "  }\n";
+    rd += "  // 2) Tip dönüşümü yapmadan temel işlemler:\n";
+    rd += "  IMOD::FormBase* fb = IMOD::g_app->Find(\"Form2\");\n";
+    rd += "  if (fb) { fb->Show(); fb->Hide(); fb->Close(); }\n";
     WriteFileIfDifferent(JoinPathA(projDir, "README.md"), rd);
     return true;
 }

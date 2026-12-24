@@ -203,7 +203,7 @@ static std::string WLabel(const Ctrl* c, const char* textProp, const char* defTe
 
 // 6. TUR: tek-satır çerçeve ailesi için yükseklik dönüşümü — FramePadding.y
 // ölçeklenir → çerçeve satırı c->h olur. Checkbox/Radio zaten aynı dönüşümü
-// kullanıyor; IGOD sarmalayıcıları (üretim) BİREBİR aynısını yazar (WYSIWYG).
+// kullanıyor; IMOD sarmalayıcıları (üretim) BİREBİR aynısını yazar (WYSIWYG).
 static bool PushFrameHeight(int h) {
     if (h <= 0) return false;
     float fh = ImGui::GetFontSize();
@@ -215,7 +215,7 @@ static bool PushFrameHeight(int h) {
 }
 
 // etiketi avail genişliğine sığdır — taşarsa "…" ile kısalt (UTF-8 güvenli).
-// Üretilen IGOD:: yardımcıları AYNI algoritmayı kullanır (WYSIWYG).
+// Üretilen IMOD:: yardımcıları AYNI algoritmayı kullanır (WYSIWYG).
 static std::string FitLabelW(const std::string& text, float avail) {
     if (avail <= 8.0f) return text;
     if (ImGui::CalcTextSize(text.c_str(), nullptr, true).x <= avail) return text;
@@ -258,7 +258,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
     } else if (t == "Checkbox" || t == "RadioButton") {
         // BOYUT UYGULA (W+H — kullanıcı: "büyütüp küçültemiyorum"): yükseklik
         // FramePadding ölçeklemesiyle KAREYİ ve satırı büyütür; genişlik etiketi
-        // sığdırır (kısaltır) ve kontrol alanını genişletir. Üretilen IGOD
+        // sığdırır (kısaltır) ve kontrol alanını genişletir. Üretilen IMOD
         // sarmalayıcıları AYNI dönüşümü uygular (WYSIWYG).
         bool isCheck = (t == "Checkbox");
         bool v = isCheck ? c->GetB("Checked") : c->GetB("Active");
@@ -292,7 +292,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
         float mn = (float)atof(c->Get("Min", "0").c_str());
         float mx = (float)atof(c->Get("Max", "100").c_str());
         const char* fmt = c->Get("Format", t == "SliderFloat" ? "%.1f" : "%d").c_str();
-        // 6. TUR: yükseklik FramePadding ölçeklemesi (canvas ↔ IGOD aynı — WYSIWYG)
+        // 6. TUR: yükseklik FramePadding ölçeklemesi (canvas ↔ IMOD aynı — WYSIWYG)
         bool padPush = PushFrameHeight(c->h);
         ImGui::SetCursorPos(pos);
         if (c->w > 0) ImGui::SetNextItemWidth((float)c->w);   // BOYUT UYGULA (W)
@@ -327,7 +327,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
         if (c->GetB("Password")) fl |= ImGuiInputTextFlags_Password;
         // 6. TUR (kullanıcı: "sağa sola büyütüp küçültebiliyorum da yukarı aşağı
         // yapamıyorum"): tek-satır TextBox/InputText yüksekliği FramePadding
-        // ölçeklemesiyle büyütülür — canvas ↔ IGOD::InputText aynı dönüşüm.
+        // ölçeklemesiyle büyütülür — canvas ↔ IMOD::InputText aynı dönüşüm.
         bool padPush = (t == "InputText" || t == "TextBox") && PushFrameHeight(c->h);
         ImGui::SetCursorPos(pos);
         if (t == "InputText" || t == "TextBox") {
@@ -361,7 +361,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
         const char* cur = (sel >= 0 && sel < (int)ptrs.size()) ? ptrs[sel] : "";
         ImGui::SetCursorPos(pos);
         if (t == "Combo") {
-            // 6. TUR: yükseklik FramePadding ölçeklemesi (canvas ↔ IGOD aynı)
+            // 6. TUR: yükseklik FramePadding ölçeklemesi (canvas ↔ IMOD aynı)
             bool padPush = PushFrameHeight(c->h);
             if (c->w > 0) ImGui::SetNextItemWidth((float)c->w);   // BOYUT UYGULA (W)
             if (ImGui::BeginCombo(WLabel(c, "Text", "Seçim").c_str(), cur)) ImGui::EndCombo();
@@ -401,7 +401,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
         // BOYUT UYGULA (W+H — kullanıcı: "seperator boyutu ince çubuk, büyütüp
         // küçültemiyorum"): gerçek boyutlandırılabilir ayraç = W×H dolgu çubuğu,
         // ImGuiCol_Separator rengiyle (SeparatorColor özelliği objstyle'den
-        // push edilmiş durumda). Üretilen IGOD::Separator AYNISINI çizer.
+        // push edilmiş durumda). Üretilen IMOD::Separator AYNISINI çizer.
         ImVec2 sz((float)(c->w ? c->w : atoi(c->Get("Width", "200").c_str())),
                   (float)(c->h ? c->h : atoi(c->Get("Height", "2").c_str())));
         ImGui::SetCursorPos(pos);
@@ -413,7 +413,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
     } else if (t == "SeparatorText") {
         // BOYUT UYGULA (W): ImGui::SeparatorText mevcut pencere genişliğine
         // yayılır → w'lik sıfır-dolgu child'ına alınır: çizgi w'ye kadar çizilir
-        // (üretim IGOD::SeparatorText AYNISINI yapar).
+        // (üretim IMOD::SeparatorText AYNISINI yapar).
         ImGui::SetCursorPos(pos);
         if (c->w > 0) {
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -507,7 +507,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
         }
         ImGui::EndChild();
     } else if (t == "GroupBox") {
-        // üretilen IGOD::GroupBox ile aynı görünüm: çerçeveli child + üst başlık
+        // üretilen IMOD::GroupBox ile aynı görünüm: çerçeveli child + üst başlık
         ImVec2 sz((float)(c->w ? c->w : atoi(c->Get("Width", "320").c_str())), (float)(c->h ? c->h : atoi(c->Get("Height", "160").c_str())));
         ImGui::SetCursorPos(pos);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
@@ -533,7 +533,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
         }
     } else if (t == "CollapsingHeader" || t == "TreeNode") {
         // BOYUT UYGULA (W): başlık mevcut genişliğe yayılır → w'lik sıfır-dolgu
-        // child'ına alınır (üretim IGOD::CollapsingHeader/TreeNode aynı).
+        // child'ına alınır (üretim IMOD::CollapsingHeader/TreeNode aynı).
         ImGui::SetCursorPos(pos);
         ImGuiTreeNodeFlags fl = c->GetB("DefaultOpen") ? ImGuiTreeNodeFlags_DefaultOpen : 0;
         bool wrapped = c->w > 0;
@@ -553,7 +553,7 @@ static void DrawCtrl(Ctrl* c, Model& m, ImVec2 clipMin, ImVec2 clipMax) {
     } else if (t == "TabBar") {
         // BOYUT UYGULA (W+H — kullanıcı: "tabbar boyutunu küçültüp
         // büyültemiyorum"): sekmeler W×H'lik sıfır-dolgu child bölgesine çizilir —
-        // genişlik VE yükseklik tasarım boyutu. Üretilen IGOD::TabBar AYNI
+        // genişlik VE yükseklik tasarım boyutu. Üretilen IMOD::TabBar AYNI
         // sarmalamayı yapar (WYSIWYG).
         ImVec2 sz((float)(c->w ? c->w : atoi(c->Get("Width", "400").c_str())),
                   (float)(c->h ? c->h : atoi(c->Get("Height", "220").c_str())));

@@ -33,6 +33,13 @@ void RenameActive(const std::string& newName);
 bool DeleteAt(int index);
 void SwitchTo(int index);          // aktif formu değiştir (aktif olana park/unpark)
 
+// v7.4 — açılış formu (derlenince İLK açılacak form) + panel modu
+std::string StartupForm();                     // "" = listedeki ilk form
+void SetStartupForm(const std::string& name);  // yalnız varolan forma işaretlenebilir
+int  StartupIndex();                           // açılış formunun indeksi (varsayılan 0)
+bool PanelApp();                               // true = "Panel: VAR" (uygulama formun kendi penceresinde)
+void SetPanelApp(bool on);                     // Forms.info'da kalıcı
+
 // proje kaydet/yükle
 bool SaveProjectAs(const std::string& path);       // .imgod tek dosya (ProjectDir'e bağlar)
 bool SaveProjectTo(const std::string& path);       // v7.2: saf yazım — ProjectDir/.dirty DOKUNMAZ (oturum kaydı)

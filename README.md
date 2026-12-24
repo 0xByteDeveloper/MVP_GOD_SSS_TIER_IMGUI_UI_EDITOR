@@ -81,6 +81,10 @@ tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2/v7.3) +
 ```
 
 ## Sürüm notları
+- v7.4: **IMOD adı** (IGOD→IMOD, eski ad alias), **CloseForm** (tam kapatma — state sıfırlanır),
+  **Panel: VAR/YOK** (uygulama formun kendi penceresinde, TASARIM boyutunda), **açılış formu
+  işaretleme** (★), etiketler varsayılan gizli, imgui.ini kapalı (her açılışta tasarım boyutu),
+  main.cpp fw=3 göçü, form boyut/başlık imzada (boyut değişince pencere güncellenir)
 - v7.3: formlar arası geçiş API'si (GotoForm/ShowForm/HideForm/Find + FormBase::Name),
   main.cpp fw=2 göçü, Click işleyici ipucu, üretilen README'ye geçiş belgeleri
 - v7.2: satır düğmeleri tek tık, .sln klasör içine, eski proje göçü + tasarım yükleme,
@@ -155,3 +159,62 @@ Kullanıcı sorusu: *"formlar arası geçiş nasıl yapıcam? button1'e ne yazay
 Kullanım (mevcut eski projede, fw göçünden önce): `Hide();
 IGOD::g_app->Forms[0]->Show();` da çalışır (ilk kayıtlı ikincil form); fw=2 göçünden
 sonra temiz API: `IGOD::g_app->GotoForm("Form2");`
+
+## v7.4 — IMOD + CloseForm + Panel:VAR + Açılış Formu + WYSIWYG Boyut
+
+Kullanıcı talepleri: *"960x696 tasarladım ama exe 430x460 açılıyor" · "panel: yok/yok
+olan yapı ekle, imgui kendi penceresinde açılır böylece" · "IGOD yerine IMOD koy" ·
+"HideForm tam kapatmıyor — TextBox'a yazdığım yerinde duruyor, tam kapatan api var mı?" ·
+"Find'ın kullanımını bilmiyorum — integer mi pointer mı?" · "açılışı başka formdan
+başlatmak istiyorum" · "defaultta etiketler kapalı olsun"*
+
+1. **WYSIWYG açılış boyutu (430x460 derdi bitti)**
+   - Kök neden 1: `SetNextWindowSize(..., ImGuiCond_FirstUseEver)` + `imgui.ini` —
+     ImGui ilk çalıştırmadan kalan pencere boyutunu dosyadan geri yükleyip tasarım
+     boyutunu İHMAL ediyordu. Artık üretilen uygulamada `io.IniFilename = nullptr`
+     (imgui.ini yok) → HER açılışta TASARIM boyutu.
+   - Kök neden 2: form boyutu main.cpp imzasında değildi → boyut değişince eski
+     boyut kalıyordu. İmzaya `sizes=` + `title=` eklendi.
+2. **Panel: YOK / Panel: VAR düğmesi (araç çubuğu — Etiketler'in yanı)**
+   - **YOK** (varsayılan, v7.3 davranışı): formlar `IMOD — Uygulama` konak
+     penceresi içinde YÜZEN ImGui pencereleridir (yan yana açılabilir).
+   - **VAR**: derlenen uygulama AÇILIŞ FORMUNUN KENDİ OS PENCERESİNDE açılır —
+     istemci alanı = formun TASARIM boyutu (960x696 → pencere 960x696), başlık =
+     formun Text'i, ImGui başlık çubuğu yok. `GotoForm` geçişlerinde pencere otomatik
+     yeni formun boyutuna/başlığına uyarlanır (`App::SyncHost` + `HostResizeCB`).
+   - Ayar `Forms.info`'da (`PanelApp`) — projeye özgü, kalıcı.
+3. **Açılış formu işaretleme**
+   - Form listesinde SATIRA SAĞ TIK → "Açılış formu yap (★)" (veya "Açılış Yap"
+     düğmesi). Açılış formu ★ ile işaretlenir; derlenince uygulama İLK o formu
+     açar; pencere boyutu/başlığı da o formdan gelir. `Forms.info`'da (`Startup`)
+     kalıcı; form silinirse ilk forma, yeniden adlandırılırsa isim takip eder.
+4. **IGOD → IMOD (API adı)**
+   - Üretilen kodun ad alanı artık `IMOD` (`IMOD::g_app->GotoForm(...)`).
+   - Eski kodunuz bozulmasın diye `namespace IGOD = IMOD;` alias'ı Global.h'de —
+     `IGOD::g_app->...` yazan eski işleyici gövdeleri derlenmeye devam eder.
+   - Pencere başlığı `IMOD — Uygulama`, pencere sınıfı `IMODApp`.
+5. **CloseForm — TAM kapatma (kullanıcı: "TextBox'a yazdığım yerinde duruyor")**
+   - `HideForm` yalnız GİZLER (state hatırlanır — bilinçli tasarım).
+   - `IMOD::g_app->CloseForm("Form2")` formu TAM kapatır: `FormBase::Close()`
+     gizler + `Reset()` çağırır. Üretilen her forma artık `Reset()` gövdesi gelir —
+     TÜM kontroller tasarım değerine döner (TextBox yazısı silinir, ComboBox seçimi
+     sıfırlanır, Timer sayacı temizlenir), `OnLoad` yeniden çalışır. Tekrar
+     `ShowForm/GotoForm` ile açılınca form İLK GÜNKÜ haliyle doğar.
+6. **Find(name) kullanımı — İŞARETÇİ döner (integer DEĞİL)**
+   ```cpp
+   Form2* f2 = (Form2*)IMOD::g_app->Find("Form2");   // FormBase* → kendi tipine çevir
+   if (f2) {
+       f2->textBox1.Value = u8"Form1'den mesaj";  // Form2'deki TextBox'a yaz
+       f2->textBox1.InitBuf = false;              // yazı anında yansısın
+       f2->button1_Click();                       // Form2'nin olayını çağır
+   }
+   ```
+   - Artık `Form1.cpp` otomatik `#include "Form2.h"` içerir → yukarıdaki çevrim
+     ek include istemez.
+7. **Etiketler varsayılan GİZLİ** — açılışta "Etiketler: GİZLİ" (kullanıcı talebi);
+   araç çubuğundan tek tıkla açılır. Üretilen kod da buna göre etiketsizdir.
+8. **fw=3 göçü** — eski main.cpp (fw=2 veya fw'siz) ilk senkronda bir kez yenilenir
+   (IMOD + Panel + açılış formu + HostResizeCB gelir); kullanıcı düzenleri ve
+   işleyici gövdeleri her zamanki gibi KORUNUR. `Reset`/`Render` editörün
+   sahipliğindedir (gövde korunmaz, her üretimde yenilenir — Reset çift tanım
+   hatası da giderildi).

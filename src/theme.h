@@ -31,7 +31,7 @@ void Apply(int id);                     // ImGui stiline uygular (ImGui::CreateC
 void ApplyChrome();                   // EDİTÖR kabuğu vurgularını nötr griye çevirir (5. tur:
                                         // her temada mavi vurgu şikayeti — canvas/üretim etkilenmez)
 
-// üretilen koda taşınan tema çağrısı ("ImGui::StyleColorsDark();" veya "IGOD::ApplyGodOpsTheme();")
+// üretilen koda taşınan tema çağrısı ("ImGui::StyleColorsDark();" veya "IMOD::ApplyGodOpsTheme();")
 std::string GenThemeApiCall(int id);
 
 // WYSIWYG: tasarım yüzeyi, ÜRETİM temasıyla çizilir (editör temasıyla değil).

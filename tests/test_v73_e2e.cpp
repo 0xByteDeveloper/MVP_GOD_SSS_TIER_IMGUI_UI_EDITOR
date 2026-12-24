@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
     // 3) kullanıcının SORUSU: button1'e geçiş kodu — tam gövde yaz
     std::string f1p = JoinPathA(pd, "Form1.cpp");
     std::string cur = Slurp(f1p);
-    CHECK(Contains(cur, "// Form geçişi: IGOD::g_app->GotoForm(\"Form2\")"),
+    CHECK(Contains(cur, "// Form geçişi: IMOD::g_app->GotoForm(\"Form2\")"),
           "Form1 button1_Click taslağında Form2 ipucu var (üretimden)");
     size_t h = cur.find("void Form1::button1_Click() {");
     size_t e = cur.find("\n}", h);
@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
     // Form2'deki button da geri geçiş yapsın (Form2 → Form1)
     std::string f2p = JoinPathA(pd, "Form2.cpp");
     std::string cur2 = Slurp(f2p);
-    CHECK(Contains(cur2, "// Form geçişi: IGOD::g_app->GotoForm(\"Form1\")"),
+    CHECK(Contains(cur2, "// Form geçişi: IMOD::g_app->GotoForm(\"Form1\")"),
           "Form2 button taslağında Form1 ipucu var (geri dönüş)");
     size_t h2 = cur2.find("void Form2::button2_Click() {");
     size_t e2 = cur2.find("\n}", h2);

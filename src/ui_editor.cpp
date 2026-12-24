@@ -863,7 +863,9 @@ static void DrawFormList(ImVec2 min, ImVec2 max) {
         forms::FormEntry* f = forms::At(i);
         ImGui::PushID((int)i);
         size_t nObj = ((int)i == forms::ActiveIndex()) ? g_model.ctrls.size() : f->model.ctrls.size();
-        std::string line = f->name + "   (" + std::to_string(nObj) + " nesne)";
+        // v7.4: açılış formu YILDIZ ile işaretlenir (derlenince İLK bu form açılır)
+        bool isStartup = ((int)i == forms::StartupIndex());
+        std::string line = (isStartup ? "\u2605 " : "") + f->name + "   (" + std::to_string(nObj) + " nesne)";
         bool active = (int)i == forms::ActiveIndex();
         // 5. tur: seçili form mavi yerine KOYU GRI (siyaha yakın) — arka planla uyumlu;
         // seçilmeyen satır normal kalır. (Kullanıcı: "se\303\247ili olanda koyu gri yani
@@ -874,6 +876,22 @@ static void DrawFormList(ImVec2 min, ImVec2 max) {
             ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.160f, 0.160f, 0.160f, 1.00f));
         }
         if (ImGui::Selectable(line.c_str(), active)) forms::SwitchTo((int)i);
+        if (isStartup && ImGui::IsItemHovered())
+            ImGui::SetTooltip("A\303\247\304\261l\304\261\305\237 formu — derlenince uygulama \304\260LK bu formu g\303\266sterir");
+        // v7.4: sağ tık → bu formu açılış formu yap / geri al
+        if (ImGui::BeginPopupContextItem("startupctx")) {
+            if (!isStartup && ImGui::MenuItem("A\303\247\304\261l\304\261\305\237 formu yap (\u2605)")) {
+                forms::SetStartupForm(f->name);
+                g_modelDirty = true;      // senkron main.cpp'yi yeniden üretsin
+                s_status = "A\303\247\304\261l\304\261\305\237 formu: " + f->name + " (derlenince ilk bu a\303\247\304\261l\304\261r)";
+            }
+            if (isStartup && ImGui::MenuItem("A\303\247\304\261l\304\261\305\237 formundan \303\247\304\261kar")) {
+                forms::SetStartupForm("");
+                g_modelDirty = true;
+                s_status = "A\303\247\304\261l\304\261\305\237 formu: " + (forms::Count() ? forms::At(0)->name : "Form1") + " (ilk form)";
+            }
+            ImGui::EndPopup();
+        }
         if (active) ImGui::PopStyleColor(3);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
             s_renameInit = false;                      // popup açılırken tampon tazelenecek
@@ -903,6 +921,27 @@ static void DrawFormList(ImVec2 min, ImVec2 max) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Yen. Ad")) { s_renameInit = false; ImGui::OpenPopup("Yeniden Adland\304\261r"); }
+    ImGui::SameLine();
+    // v7.4: AKTİF formu açılış formu yap (sağ tıktaki komutun düğme hali)
+    {
+        bool isStart = forms::Active() && ((int)forms::StartupIndex() == forms::ActiveIndex());
+        if (isStart) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.34f, 0.26f, 0.12f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.36f, 0.16f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.48f, 0.22f, 1.0f));
+        }
+        if (ImGui::Button(isStart ? "A\303\247\304\261l\304\261\305\237: EVET" : "A\303\247\304\261l\304\261\305\237 Yap")) {
+            // açılış formu zaten bu formsa → kaldır; değilse bu formu yap
+            std::string cur = forms::StartupForm();
+            if (forms::Active() && cur == forms::Active()->name) forms::SetStartupForm("");
+            else if (forms::Active()) forms::SetStartupForm(forms::Active()->name);
+            g_modelDirty = true;
+            s_status = "A\303\247\304\261l\304\261\305\237 formu: " + forms::At((size_t)forms::StartupIndex())->name;
+        }
+        if (isStart) ImGui::PopStyleColor(3);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Derlenince uygulama \304\260LK bu formu a\303\247ar (pencere boyutu/ba\305\237l\304\261\304\237\304\261 da bu formdan gelir).\nForm sat\304\261r\304\261na sa\304\231 t\304\261klay\304\261nca da se\303\247ebilirsin.");
+    }
     if (ImGui::BeginPopup("Yeniden Adland\304\261r")) {
         static char nb[128];
         // HATA DÜZELTİLDİ: tampon HER KARE yeniden dolduruluyordu → yazılan ad
@@ -1751,6 +1790,31 @@ void Draw(EditorState* es, ImGuiIO& io) {
             }
             if (pushed) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Nesnelerin yan\304\261ndaki metinler (\"Yaz\304\261\", \"Se\303\247enek\"...) — kapat\304\261nca canvas VE \303\274retilen kod etiketsiz \303\247izer");
+        }
+        ImGui::SameLine();
+        // v7.4 — "Panel: YOK/VAR": derlenen uygulama nas\304\261l a\303\247\304\261ls\304\261n?
+        //   YOK (varsay\304\261lan, v7.3 davran\304\261\305\237\304\261) : formlar 'IMOD — Uygulama' paneli
+        //                                      i\303\247inde Y\303\234ZEN pencerelerdir
+        //   VAR : uygulama a\303\247\304\261l\304\261\305\237 formunun KEND\304\260 OS penceresinde
+        //         a\303\247\304\261l\304\261r — TASARIM BOYUTUNDA (960x696 tasarlad\304\261ysan
+        //         pencere de 960x696 a\303\247\304\261l\304\261r; ba\305\237l\304\261k = formun Text'i)
+        {
+            bool panelOn = forms::PanelApp();     // VAR = kendi penceresi (vurgulu)
+            if (panelOn) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.34f, 0.26f, 0.12f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.36f, 0.16f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.48f, 0.22f, 1.0f));
+            }
+            if (ImGui::Button(panelOn ? "Panel: VAR" : "Panel: YOK")) {
+                forms::SetPanelApp(!panelOn);
+                g_modelDirty = true;      // otomatik senkron main.cpp + Render'lar\304\261 yenilesin
+                s_status = forms::PanelApp()
+                    ? "Panel: VAR — uygulama formun KEND\304\260 penceresinde, tasar\304\261m boyutunda a\303\247\304\261l\304\261r"
+                    : "Panel: YOK — formlar 'IMOD — Uygulama' paneli i\303\247inde y\303\274zen pencereler";
+            }
+            if (panelOn) ImGui::PopStyleColor(3);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("VAR = derlenen uygulama a\303\247\304\261l\304\261\305\237 formun kendi penceresinde a\303\247\304\261l\304\261r (tasar\304\261m boyutunda, ba\305\237l\304\261k = form ad\304\261)\nYOK = formlar 'IMOD — Uygulama' i\303\247inde y\303\274zen pencereler (birka\303\247 form yan yana a\303\247\304\261labilir)\nAyar Forms.info'da saklan\304\261r — projeye \303\266zg\303\274nd\303\274r");
         }
         ToolbarSep();
         ImGui::Text("%s | %s | motor: %s | \303\274retim: %s",

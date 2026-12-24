@@ -70,7 +70,7 @@ std::string HandlerOf(const std::string& objName, const std::string& ev);
 bool HasAdjacentLabel(const std::string& type);
 // Çerçeve-yüksekliği ölçeklenebilen tek-satır giriş ailesi (TextBox dahil):
 // boyut (W+H) — yükseklik FramePadding ölçeklemesiyle çerçeve satırını büyütür.
-// canvas VE üretilen IGOD sarmalayıcıları AYNI dönüşümü uygular (WYSIWYG).
+// canvas VE üretilen IMOD sarmalayıcıları AYNI dönüşümü uygular (WYSIWYG).
 bool IsFrameSizedType(const std::string& type);
 // Sürükle-bırak ile İÇİNE nesne bırakılabilen konteynerler (reparent hedefleri).
 bool IsDropTargetContainer(const std::string& type);

@@ -1,7 +1,7 @@
 // ============================================================================
 //  test_v73_migrate.cpp — kullanıcının GERÇEK projesiyle (ImguimDemo rar'ından)
 //  v7.2 → v7.3 göç simülasyonu: LoadDesign → SyncActiveProject ("Yaz")
-//  Beklenen: main.cpp fw=2 + Name kayıtlarıyla yenilenir, Global.h yeni API'ye
+//  Beklenen: main.cpp fw=3 + Name kayıtlarıyla yenilenir, Global.h yeni API'ye
 //  döner, Form1.cpp gövdeleri (MessageBoxA + combo işleyici) HARFI HARİNE korunur.
 // ============================================================================
 #include "../src/imgod.h"
@@ -66,7 +66,7 @@ int main() {
 
     // 5) doğrulamalar
     std::string m = Slurp(JoinPathA(pd, "main.cpp"));
-    CHECK(Contains(m, " fw=2"), "main.cpp: fw=2 imzası (eski dosya yenilendi)");
+    CHECK(Contains(m, " fw=3"), "main.cpp: fw=3 imzası (eski dosya yenilendi)");
     CHECK(Contains(m, "form1.Name = \"Form1\"") && Contains(m, "form2.Name = \"Form2\""),
           "main.cpp: iki form da Name ile kayıtlı");
     CHECK(!Contains(m, "// ikincil formları açmak için"), "eski ipucu satırı gitti");

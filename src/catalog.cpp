@@ -286,7 +286,7 @@ void Catalog::LoadBuiltin() {
       AddStyleProps(d.props);
       d.events = { E("Hovered","Fare üstüne gelince") };
       elements["ProgressBar"] = d; }
-    { ElementDef d; d.name = "Separator"; d.cppApi = "IGOD::Separator"; d.kind = "control"; d.catTr = "Ortak";
+    { ElementDef d; d.name = "Separator"; d.cppApi = "IMOD::Separator"; d.kind = "control"; d.catTr = "Ortak";
       d.defaultEvent = ""; d.defW = 200; d.defH = 2;
       // KULLANICI TALEBİ: "seperator ince çubuk gibi, büyütüp küçültemiyorum" —
       // artık GERÇEK boyutlandırılabilir ayraç (W×H dolgu çubuğu).
@@ -296,7 +296,7 @@ void Catalog::LoadBuiltin() {
       AddStyleProps(d.props);
       d.events = {};
       elements["Separator"] = d; }
-    { ElementDef d; d.name = "SeparatorText"; d.cppApi = "IGOD::SeparatorText"; d.kind = "control"; d.catTr = "Ortak";
+    { ElementDef d; d.name = "SeparatorText"; d.cppApi = "IMOD::SeparatorText"; d.kind = "control"; d.catTr = "Ortak";
       d.defaultEvent = ""; d.defW = 0; d.defH = 0;
       d.props = { P("Text","string","Görünüm","Bölüm"), P("Width","int","Yerleşim","0","","0 = mevcut genişlik") };
       AddTextColors(d.props);
@@ -320,7 +320,7 @@ void Catalog::LoadBuiltin() {
       AddStyleProps(d.props);
       d.events = {};
       elements["TextColored"] = d; }
-    { ElementDef d; d.name = "BulletText"; d.cppApi = "IGOD::BulletText"; d.kind = "control"; d.catTr = "Ortak";
+    { ElementDef d; d.name = "BulletText"; d.cppApi = "IMOD::BulletText"; d.kind = "control"; d.catTr = "Ortak";
       d.defaultEvent = ""; d.defW = 0; d.defH = 0;
       d.props = { P("Text","string","Görünüm","Madde"),
                   P("Width","int","Yerleşim","0","","0 = içerik genişliği; >0 = bu genişliğe sığdır (kısalt)") };
@@ -360,7 +360,7 @@ void Catalog::LoadBuiltin() {
       AddStyleProps(d.props);
       d.events = { E("Hovered","Fare üstüne gelince") };
       elements["ChildWindow"] = d; }
-    { ElementDef d; d.name = "GroupBox"; d.cppApi = "IGOD::GroupBox"; d.kind = "container"; d.catTr = "Konteynerler";
+    { ElementDef d; d.name = "GroupBox"; d.cppApi = "IMOD::GroupBox"; d.kind = "container"; d.catTr = "Konteynerler";
       d.defaultEvent = ""; d.defW = 320; d.defH = 160;
       d.props = { P("Text","string","Görünüm","Grup"), P("Width","int","Yerleşim","320"), P("Height","int","Yerleşim","160") };
       AddTextColors(d.props);
@@ -435,19 +435,19 @@ void Catalog::LoadBuiltin() {
       elements["PlotHistogram"] = d; }
 
     // ---- BİLEŞENLER (görsel olmayan) ---------------------------------------
-    { ElementDef d; d.name = "Timer"; d.cppApi = "IGOD::Timer"; d.kind = "component"; d.catTr = "Bileşenler";
+    { ElementDef d; d.name = "Timer"; d.cppApi = "IMOD::Timer"; d.kind = "component"; d.catTr = "Bileşenler";
       d.defaultEvent = "Tick"; d.defW = 0; d.defH = 0; d.toolboxVisible = true;
       d.props = { P("Interval","int","Davranış","1000","","Milisaniye"), P("Enabled","bool","Davranış","False") };
       d.events = { E("Tick","Her aralıkta") };
       elements["Timer"] = d; }
-    { ElementDef d; d.name = "FontRef"; d.cppApi = "IGOD::FontRef"; d.kind = "component"; d.catTr = "Bileşenler";
+    { ElementDef d; d.name = "FontRef"; d.cppApi = "IMOD::FontRef"; d.kind = "component"; d.catTr = "Bileşenler";
       d.defaultEvent = ""; d.defW = 0; d.defH = 0; d.toolboxVisible = true;
       d.props = { P("Text","string","Görünüm","Arial"), P("Size","int","Görünüm","18"), P("Bold","bool","Görünüm","False") };
       d.events = {};
       elements["FontRef"] = d; }
 
     // ---- MENÜ ----------------------------------------------------------------
-    { ElementDef d; d.name = "Menu"; d.cppApi = "IGOD::MenuBar"; d.kind = "menu"; d.catTr = "Menü";
+    { ElementDef d; d.name = "Menu"; d.cppApi = "IMOD::MenuBar"; d.kind = "menu"; d.catTr = "Menü";
       d.defaultEvent = ""; d.defW = 0; d.defH = 0;
       d.props = { P("Items","items","Veri","Dosya|Düzen|Yardım","","Menü başlıkları | ile"),
                   P("Commands","items","Veri","Dosya: Çıkış","","Menü: Komut çiftleri | ile") };

@@ -212,8 +212,9 @@ const char* BackendIdA(EditorBackend b) {
 bool g_modelDirty = false;
 bool g_gridVisible = true;
 bool g_snapEnabled = true;
-bool g_hideLabels = false;   // 6. TUR: yan etiketler varsayılan GÖRÜNÜR (M2God/VS paritesi);
-                            // Görünüm menüsünden veya araç çubuğundan kapatılabilir
+bool g_hideLabels = true;    // v7.4: yan etiketler varsayılan GİZLİ (kullanıcı talebi:
+                              // "defaultta etiketler kapalı olsun" — istenirse araç
+                              // çubuğundaki "Etiketler" düğmesiyle açılır)
 std::string g_statusText;
 std::string g_exeDirA;
 

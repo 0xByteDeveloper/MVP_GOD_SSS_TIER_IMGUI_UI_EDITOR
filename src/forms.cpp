@@ -8,6 +8,29 @@ static std::vector<FormEntry> g_forms;
 static int g_active = 0;
 static std::string g_projectDir;
 
+// v7.4 — açılış formu + "Panel: VAR/YOK" üretim modu (Forms.info'da saklanır)
+//   PanelApp == false → "Panel: YOK" : formlar 'IMOD — Uygulama' paneli içinde
+//                                yüzen ImGui pencereleri (v7.3 davranışı)
+//   PanelApp == true  → "Panel: VAR" : derlenen uygulama formun KENDİ OS penceresinde
+//                                açılır — açılış formunun TASARIM boyutunda (WYSIWYG)
+static std::string g_startupForm;          // "" = listedeki ilk form
+static bool g_panelApp = false;            // varsayılan: Panel: YOK
+
+std::string StartupForm() { return g_startupForm; }
+void SetStartupForm(const std::string& name) {
+    // yalnız VAROLAN forma işaretlenebilir; boş = ilk form
+    if (name.empty()) { g_startupForm = ""; return; }
+    for (auto& f : g_forms) if (f.name == name) { g_startupForm = name; return; }
+}
+int StartupIndex() {
+    if (!g_startupForm.empty())
+        for (size_t i = 0; i < g_forms.size(); i++)
+            if (g_forms[i].name == g_startupForm) return (int)i;
+    return 0;                               // varsayılan: ilk form
+}
+bool PanelApp() { return g_panelApp; }
+void SetPanelApp(bool on) { g_panelApp = on; }
+
 // ---------------------------------------------------------------------------
 //  g_model ↔ aktif form senkronizasyonu (özgün M2God park/unpark mekanizması)
 //  Editör yüzeyi HER ZAMAN g_model'i düzenler; form değişince:
@@ -53,6 +76,8 @@ void Init() {
     g_forms.push_back(std::move(f));
     g_active = 0;
     g_projectDir = "";
+    g_startupForm = "";                     // v7.4: yeni proje → ilk form açılır
+    g_panelApp = false;                     // v7.4: yeni proje → Panel: YOK
     SyncModelFromActive();
 }
 size_t Count() { return g_forms.size(); }
@@ -91,6 +116,8 @@ void RenameActive(const std::string& newName) {
     FormEntry* f = Active();
     if (!f || newName.empty()) return;
     for (auto& ff : g_forms) if (ff.name == newName && &ff != f) return;  // çakışma
+    if (!g_startupForm.empty() && g_startupForm == f->name)
+        g_startupForm = newName;            // v7.4: açılış formu yeniden adlandı → işaret takip eder
     f->name = newName;
     f->model.formProps["Name"] = newName;
     g_model.formProps["Name"] = newName;
@@ -104,6 +131,8 @@ bool DeleteAt(int index) {
     if (g_forms.size() <= 1) return false;    // son form silinemez
     if (index < 0 || index >= (int)g_forms.size()) return false;
     ParkActiveToModel();
+    // v7.4: silinen form açılış formuydu → ilk forma dön
+    if (!g_startupForm.empty() && g_startupForm == g_forms[index].name) g_startupForm = "";
     g_forms.erase(g_forms.begin() + index);
     if (g_active >= (int)g_forms.size()) g_active = (int)g_forms.size() - 1;
     if (g_active >= 0) g_forms[g_active].parked = false;
@@ -142,6 +171,9 @@ bool SaveProjectTo(const std::string& path) {
         arr.Push(fv);
     }
     root.Set("Forms", arr);
+    // v7.4: açılış formu + panel modu da tek dosyada taşınır
+    SetS(root, "Startup", g_startupForm.empty() ? (g_forms.empty() ? "" : g_forms[0].name) : g_startupForm);
+    root.Set("PanelApp", g_panelApp ? 1.0 : 0.0);
     bool ok = WriteFileTextA(path, json::Stringify(root, true) + "\n");
     if (ok) g_modelDirty = false;   // kaydedildi → temiz (ProjectDir DOKUNULMAZ)
     return ok;
@@ -185,6 +217,10 @@ bool LoadProject(const std::string& path) {
     g_active = (int)root.Get(L"Active").AsNum(0);
     if (g_active < 0 || g_active >= (int)g_forms.size()) g_active = 0;
     g_forms[g_active].parked = false;
+    // v7.4: açılış formu + panel modu (eski dosyada yoksa varsayılan)
+    g_startupForm = WideStrToUtf8(root.Get(L"Startup").AsStr(L""));
+    g_panelApp = root.Get(L"PanelApp").AsNum(0) != 0;
+    if (StartupIndex() != 0 && g_startupForm.empty()) g_startupForm = "";
     SyncModelFromActive();
     SetProjectDir(DirOfA(path));
     g_modelDirty = false;
@@ -203,6 +239,9 @@ bool SaveFolderProject(const std::string& dir) {
     json::Value names = json::Value::MakeArr();
     for (auto& f : g_forms) names.Push(json::Value::MakeStr(Utf8ToWideStr(f.name)));
     root.Set("Names", names);
+    // v7.4: açılış formu + "Panel: VAR" üretim modu — Forms.info'da kalıcı
+    SetS(root, "Startup", g_startupForm.empty() ? (g_forms.empty() ? "" : g_forms[0].name) : g_startupForm);
+    root.Set("PanelApp", g_panelApp ? 1.0 : 0.0);
     // proje genelinde aktif renderer/backend tercihini de sakla
     if (!WriteFileTextA(infoPath, json::Stringify(root, true) + "\n")) return false;
     for (auto& f : g_forms) {
@@ -237,6 +276,14 @@ bool LoadFolderProject(const std::string& infoPath) {
     g_active = (int)root.Get(L"Active").AsNum(0);
     if (g_active < 0 || g_active >= (int)g_forms.size()) g_active = 0;
     g_forms[g_active].parked = false;
+    // v7.4: açılış formu + panel modu (eski klasörlerde yok → varsayılan)
+    g_startupForm = WideStrToUtf8(root.Get(L"Startup").AsStr(L""));
+    g_panelApp = root.Get(L"PanelApp").AsNum(0) != 0;
+    if (!g_startupForm.empty() && StartupIndex() == 0) {
+        bool found = false;
+        for (auto& f : g_forms) if (f.name == g_startupForm) { found = true; break; }
+        if (!found) g_startupForm = "";      // eski isim yok → ilk form
+    }
     SyncModelFromActive();
     SetProjectDir(dir);
     g_modelDirty = false;

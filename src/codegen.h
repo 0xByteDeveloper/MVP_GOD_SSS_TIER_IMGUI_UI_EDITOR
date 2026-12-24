@@ -4,7 +4,7 @@
 //  çevirir:
 //    * VS2019 çözümü (.sln + .vcxproj v142) VEYA MinGW derleme betiği
 //    * Seçilen D3D/Grafik backend'i (dx9/dx10/dx11/dx12/opengl3)
-//    * Her form <Ad>.h/.cpp — Global.h (IGOD SDK) ile WinForms benzeri sözdizimi:
+//    * Her form <Ad>.h/.cpp — Global.h (IMOD SDK) ile WinForms benzeri sözdizimi:
 //        button1->Text = u8"Merhaba";  slider1->Value = 90.0f;
 //  Üretilen kod, ImGui 1.76 → 1.93 arasında AYNI widget API'leriyle uyumlu.
 // ============================================================================
@@ -43,7 +43,7 @@ bool EmitProject(const std::string& folder);
 // prev != NULL ise eski dosyadaki işleyici GÖVDELERİ korunur (senkron birleşimi)
 std::string EmitFormCpp(const std::string& formName, const Model& m, const struct PrevCode* prev = nullptr);
 std::string EmitFormH(const std::string& formName, const Model& m, const PrevCode* prev = nullptr);
-std::string EmitGlobalH();          // IGOD SDK (wrapper + tema + timer + form runtime)
+std::string EmitGlobalH();          // IMOD SDK (wrapper + tema + timer + form runtime)
 std::string EmitMainCpp();          // wWinMain + backend init + form döngüsü
 std::string EmitSln(const std::string& projectName);
 std::string EmitVcxproj(const std::string& projectName);
