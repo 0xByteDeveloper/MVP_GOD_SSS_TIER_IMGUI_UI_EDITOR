@@ -1,0 +1,68 @@
+{
+  "format": "imgod-project",
+  "version": 3,
+  "FormProps": {
+    "ClientSize": "430, 520",
+    "Name": "Form1",
+    "Text": "Form1"
+  },
+  "FormEvents": {
+  },
+  "FormW": 430,
+  "FormH": 520,
+  "Ctrls": [
+    {
+      "Name": "button1",
+      "Type": "Button",
+      "X": 60,
+      "Y": 80,
+      "W": 120,
+      "H": 28,
+      "Props": {
+        "Alpha": "1",
+        "ButtonActiveColor": "",
+        "ButtonColor": "",
+        "ButtonHoverColor": "",
+        "Disabled": "False",
+        "FrameBorderSize": "-1",
+        "FrameRounding": "-1",
+        "Repeat": "False",
+        "SizeArgH": "28",
+        "SizeArgW": "120",
+        "Small": "False",
+        "Text": "Merhaba V7",
+        "TextColor": "",
+        "Tooltip": ""
+      },
+      "Events": {
+      }
+    },
+    {
+      "Name": "textBox1",
+      "Type": "TextBox",
+      "X": 60,
+      "Y": 130,
+      "W": 200,
+      "H": 0,
+      "Props": {
+        "Alpha": "1",
+        "Disabled": "False",
+        "FrameActiveColor": "",
+        "FrameBgColor": "",
+        "FrameBorderSize": "-1",
+        "FrameHoverColor": "",
+        "FrameRounding": "-1",
+        "Height": "0",
+        "Hint": "",
+        "Password": "False",
+        "ReadOnly": "False",
+        "Text": "Yazı",
+        "TextColor": "",
+        "Value": "",
+        "Width": "200"
+      },
+      "Events": {
+      }
+    }
+  ]
+}

@@ -10,7 +10,7 @@
 //    E) doku referans sızıntısı düzeltildi (GetTexture AddRef → Release)
 //    F) window modu REGRESYON: DLL'in KENDİ pencereleri ImGui_ImplWin32 ile
 //       kalmaya DEVAM EDER (aynı thread — güvenli)
-//    G) fw=14 (eski projeler otomatik yeni şablonu alır)
+//    G) fw=15 (eski projeler otomatik yeni şablonu alır)
 // ============================================================================
 #include "../src/buildint.h"
 #include "../src/imgod.h"
@@ -116,7 +116,7 @@ int main() {
     ck("dx8 pencere çizere de parçalı (D8 bloğu)", HAS(dm, "D8DrawUP(dev, D8PT_TRI, nn"));
 
     printf("== E) imza + sahne altyapısı kalıcılığı (scene dllmain'i) ==\n");
-    ck("fw=14 imzası (şablon yenileme)", HAS(dm, "fw=14"));
+    ck("fw=15 imzası (şablon yenileme)", HAS(dm, "fw=15"));
     ck("sahne bloğu hâlâ gömülü (SceneEnter/ScEndScene)", HAS(dm, "SceneEnter") && HAS(dm, "ScEndScene"));
     ck("sahne bekçisi durur (15 sn sessizlik → pencere modu)",
        HAS(dm, "ScWatchRecheck"));

@@ -1,0 +1,10 @@
+{
+  "format": "imgod-folder",
+  "FormCount": 1,
+  "Active": 0,
+  "Names": [
+    "Form1"
+  ],
+  "Startup": "Form1",
+  "PanelVar": 1
+}

@@ -20,6 +20,7 @@
 #include "theme.h"
 #include "objstyle.h"
 #include "codegen.h"
+#include "snap.h"        // v8.8: VS tarzı hizalama kılavuzları (snaplines)
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,6 +57,9 @@ static std::map<Ctrl*, std::pair<int,int>> s_dragOrig;   // taşıma başlangı�
 static int s_origX, s_origY, s_origW, s_origH;            // boyutlandırma başlangıcı
 static bool s_formDrag = false;            // form tutamacı sürükleme
 static int  s_formHandle = -1;
+// v8.8 — HİZALAMA KILAVUZLARI (snaplines): grup sürüklemesi sırasında
+// hesaplanır (form-göreli koordinat), seçim vurgularıyla AYNI karede çizilir.
+static snap::Guide s_snapGX, s_snapGY;      // dikey (x hizalı) / yatay (y hizalı)
 
 // ---------------------------------------------------------------------------
 //  v7.9 — ALT-TAB IŞINLANMA DÜZELTMESİ
@@ -79,6 +83,7 @@ void CancelDrag() {
     s_band = false;
     s_dragRoots.clear();
     s_dragOrig.clear();
+    s_snapGX.active = s_snapGY.active = false;   // v8.8: kılavuzları da söndür
 }
 
 // bu karede taranabilir yüzeyler (GERÇEK çizim konumları)
@@ -1277,6 +1282,12 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     }
 
     // --- (e) grup taşıma devamı (v7.9: yalnız GEÇERLİ fare konumunda — katman 3) ---
+    // v8.8: + VS2019 tarzı HİZALAMA KILAVUZLARI — sürüklenen grup, yakınındaki
+    // nesnelerin (ve form kenarlarının) sol/sağ/merkez X ve üst/alt/merkez Y
+    // çizgilerine YAPIŞIR ("yakınsa aynı hizaya koy" — WinForms tasarımcı
+    // davranışı); canlı mavi kılavuz çizgisi gösterilir. ALT basılıyken
+    // geçici olarak KAPALI (VS'deki gibi).
+    s_snapGX.active = false;  s_snapGY.active = false;
     if (s_dragBody && mpOk && ImGui::IsMouseDown(0)) {
         ImVec2 d(mp.x - s_dragStart.x, mp.y - s_dragStart.y);
         for (auto& kv : s_dragOrig) {
@@ -1286,6 +1297,45 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
             c->x = nx; c->y = ny;
         }
         g_modelDirty = true;
+        // ---- v8.8 snapline hizalaması (ızgara yumuşatmasından SONRA → hizalama kazanır) ----
+        if (!io.KeyAlt && !s_dragOrig.empty()) {
+            // sürüklenen kökler VE onların çocukları hedef olamaz (bizimle hareket ederler)
+            auto draggedOrChild = [&](Ctrl* c) {
+                for (Ctrl* p = c; p; p = p->parent) if (s_dragOrig.count(p)) return true;
+                return false;
+            };
+            // sürüklenen grubun birleşik kutusu (form-göreli; güncel konum)
+            snap::Rect g; bool first = true;
+            for (auto& kv : s_dragOrig) {
+                Ctrl* c = kv.first;
+                float w = c->w ? (float)c->w : 60.0f, h = c->h ? (float)c->h : 20.0f;
+                for (auto& r : s_hitRects)                     // GERÇEK çizim boyutu
+                    if (r.c == c && !r.tray) { w = r.rmax.x - r.rmin.x; h = r.rmax.y - r.rmin.y; break; }
+                ImVec2 a = CtrlAbsPos(c);
+                snap::Rect rc{ a.x, a.y, a.x + w, a.y + h };
+                if (first) { g = rc; first = false; }
+                else { if (rc.l < g.l) g.l = rc.l; if (rc.t < g.t) g.t = rc.t;
+                       if (rc.r > g.r) g.r = rc.r; if (rc.b > g.b) g.b = rc.b; }
+            }
+            // hedefler: sürüklenmeyen GÖRÜNÜR nesneler (etkin/klip'li dikdörtgen)
+            std::vector<snap::Rect> tg;
+            for (auto& r : s_hitRects) {
+                if (r.tray || !r.c || draggedOrChild(r.c)) continue;
+                ImVec2 emin, emax;
+                if (!EffectiveRect(r, emin, emax)) continue;   // tamamen kırpık → hedef değil
+                tg.push_back(snap::Rect{ emin.x - s_formPos.x, emin.y - s_formPos.y,
+                                         emax.x - s_formPos.x, emax.y - s_formPos.y });
+            }
+            snap::Result sr = snap::Calc(g, tg.data(), (int)tg.size(),
+                                          (float)m.formW, (float)m.formH, 6.0f);
+            if (sr.dx != 0.0f || sr.dy != 0.0f) {
+                int ix = (int)(sr.dx < 0 ? sr.dx - 0.5f : sr.dx + 0.5f);   // yuvarla
+                int iy = (int)(sr.dy < 0 ? sr.dy - 0.5f : sr.dy + 0.5f);
+                for (auto& kv : s_dragOrig) { kv.first->x += ix; kv.first->y += iy; }
+            }
+            s_snapGX = sr.gx;   // kılavuzlar form-göreli — çizimde +s_formPos
+            s_snapGY = sr.gy;
+        }
     }
 
     // --- (f) SAĞ TIK: bağlam menüsü (M2God/VS tarzı — nesne üstünde
@@ -1320,6 +1370,17 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     // form seçimi: form çerçevesi + köşe tutamaçları (sağ/alt büyütme kenarları)
     if (m.formSelected)
         DrawSelFrame(fg, s_formPos, ImVec2(s_formPos.x + s_formSize.x, s_formPos.y + s_formSize.y), true, true, FORM_HANDLE_MASK);
+
+    // v8.8 — HİZALAMA KILAVUZ ÇİZGİLERİ (VS snapline görünümü: canlı mavi çizgi;
+    // dikey = x hizalı, yatay = y hizalı; sürükleme sürdükçe her kare tazelenir)
+    if (s_snapGX.active)
+        fg->AddLine(ImVec2(s_formPos.x + s_snapGX.pos, s_formPos.y + s_snapGX.from),
+                    ImVec2(s_formPos.x + s_snapGX.pos, s_formPos.y + s_snapGX.to),
+                    IM_COL32(60, 180, 255, 235), 1.5f);
+    if (s_snapGY.active)
+        fg->AddLine(ImVec2(s_formPos.x + s_snapGY.from, s_formPos.y + s_snapGY.pos),
+                    ImVec2(s_formPos.x + s_snapGY.to,  s_formPos.y + s_snapGY.pos),
+                    IM_COL32(60, 180, 255, 235), 1.5f);
 
     // ================= 6) yerleştirme modu göstergesi ========================
     if (!g_armTool.empty()) {

@@ -1,0 +1,12 @@
+# v8.8 SNAPLINE E2E — AŞAMA A (görsel): kılavuz çizgisi sürükleme sırasında görünür
+# (draghold: tuş basılı kalır → dışarıdan x11snap ile kanıt)
+add Button 40 40
+add Button 240 60
+set button1 Width 90
+snap off
+wait 30
+draghold button1 197 20
+wait 4000
+release
+wait 30
+quit

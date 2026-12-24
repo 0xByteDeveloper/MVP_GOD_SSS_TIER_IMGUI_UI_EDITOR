@@ -83,4 +83,11 @@ if [ -f tests/test_v87_logic.cpp ]; then
     /tmp/test_v87 | tail -45
     [ "${PIPESTATUS[0]}" = "0" ] || exit 1
 fi
+
+if [ -f tests/test_v88_logic.cpp ]; then
+    echo "== v8.8 mantık testleri (alt-tab koruması + yarım-kare kalkanı + snaplines) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v88 tests/test_v88_logic.cpp $SRC $IMG
+    /tmp/test_v88
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
 echo "OK: tum mantik testleri tamam"

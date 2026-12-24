@@ -1,0 +1,15 @@
+# v8.8 SNAPLINE E2E — VS tarzı hizalama kılavuzları (Wine + Xvfb altında)
+# Senaryo: iki buton ekle, ızgarayı KAPAT (hizalama yalnız snapline'dan
+# gelebilsin), button1'i button2'nin SOL kenarına ~3px kala sürükle:
+#   * sürükleme ORTASINDA ekran görüntüsü → MAVİ kılavuz çizgisi görünmeli
+#   * bırakınca button1.x == button2.x (hizalanmış) olmalı
+add Button 40 40
+add Button 240 60
+set button1 Width 90
+snap off
+wait 30
+# button1 merkezi (85,52) → +197,+20 → (282,72): sol kenar ~237 (button2 solu 240'a 3px)
+dragsnap button1 197 20 /tmp/v88_snap.bmp
+wait 25
+save /tmp/v88_snap.imgod
+quit

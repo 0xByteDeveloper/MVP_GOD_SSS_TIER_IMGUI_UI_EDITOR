@@ -3,7 +3,7 @@
 //  2) DLL üretimi: dllmain.cpp (DllMain, imod_start/stop/toggle, ExitProcess YOK,
 //     v7.7 temizlik sırası), vcxproj DynamicLibrary, mingw -shared, README
 //  3) EXE üretimi: main.cpp kapanış çöküşü düzeltmesi (dying bayrağı +
-//     DestroyWindow → DestroyContext sırası), fw=13 imzası
+//     DestroyWindow → DestroyContext sırası), fw=15 imzası
 //  4) EXE↔DLL geçişi: karşıt dosya projede kalmaz
 //  5) SlnTitleEq: "zaten açık" eşleşme kuralları
 #include "../src/imgod.h"
@@ -126,7 +126,7 @@ int main() {
     std::string mc = JoinPathA(pd, "main.cpp");
     std::string mcTxt;
     ReadFileTextA(mc, mcTxt);
-    ck("main.cpp: fw=13 imzası (v7.7 şablon yenilenir)", Has(mc, "fw=13"));
+    ck("main.cpp: fw=15 imzası (v7.7 şablon yenilenir)", Has(mc, "fw=15"));
     ck("main.cpp: kind=exe imzası", Has(mc, "kind=exe"));
     ck("main.cpp: dying bayrağı", Has(mc, "bool dying = false"));
     ck("main.cpp: WndProc dying koruması", Has(mc, "bool _skip = (hh && hh->dying);"));

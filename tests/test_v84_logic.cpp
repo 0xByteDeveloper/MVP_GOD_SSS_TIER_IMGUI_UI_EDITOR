@@ -186,8 +186,8 @@ int main() {
             ck(msg, NOHAS(dm, "__DLLBK__") && NOHAS(dm, "__DLLHOSTBK__") && NOHAS(dm, "__DLLBKINC__"));
             snprintf(msg, sizeof msg, "%s: sabit Bk* arayüzü gömülü (BkHostCreate/BkFrameRender)", c.ad);
             ck(msg, HAS(dm, "BkHostCreate") && HAS(dm, "BkFrameRender") && HAS(dm, "BkGlobalCleanup"));
-            snprintf(msg, sizeof msg, "%s: fw=14 imzası (şablon yenileme)", c.ad);
-            ck(msg, HAS(dm, "fw=14"));
+            snprintf(msg, sizeof msg, "%s: fw=15 imzası (şablon yenileme)", c.ad);
+            ck(msg, HAS(dm, "fw=15"));
 
             if (c.bk == (int)EditorBackend::DX8) {
                 ck("dx8: d3d8.dll DİNAMİK yüklenir (LoadLibraryA)", HAS(dm, "LoadLibraryA(\"d3d8.dll\")"));

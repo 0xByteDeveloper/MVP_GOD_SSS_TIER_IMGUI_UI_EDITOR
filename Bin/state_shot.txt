@@ -1,0 +1,1 @@
+screenshot /tmp/shot_reg.bmp

@@ -3052,6 +3052,8 @@ static HWND       g_scWnd = nullptr;           // oyunun penceresi — SADECE ko
 static void*      g_scFontTex = nullptr;
 static DWORD      g_scTLast = 0;
 static int        g_scVisLast = -1;
+static volatile LONG g_scFrameOpen = 0;        // v8.8: NewFrame..Render arası AÇIK mı?
+                                               // (yarım kare takibi — ImGui doğrulama kalkanı)
 // v8.1: probe doğrulaması + sahne bekçisi
 static uintptr_t  g_scProbe[6] = { 0, 0, 0, 0, 0, 0 }; // [Begin,End,Clear,Reset,Present,CreateTexture]
 static bool       g_scProbeOk = false;
@@ -3268,7 +3270,7 @@ static void ScCrashReport(EXCEPTION_POINTERS* ep, const char* nereden) {
 #endif
         }
     }
-    d = ScAps(d, e, "================ ImguimDemo COKUS RAPORU (v8.7) ================\r\n");
+    d = ScAps(d, e, "================ ImguimDemo COKUS RAPORU (v8.8) ================\r\n");
     d = ScAps(d, e, "Yer          : "); d = ScAps(d, e, nereden); d = ScAps(d, e, "\r\n");
     d = ScAps(d, e, "Zaman (tick) : "); d = ScApd(d, e, GetTickCount()); d = ScAps(d, e, " ms\r\n");
     d = ScAps(d, e, "Surec        : pid="); d = ScApd(d, e, GetCurrentProcessId());
@@ -3427,7 +3429,7 @@ static void ScDbgInit() {                        // DllMain ATTACH'ten İLK İŞ
         g_selfBase = b; g_selfEnd = b + sz;
     }
     ScLogOpen();
-    ScLog("==== ImguimDemo SAHNE-DLL v8.7 — COKUS ADLI BILIMI + UNLOCKRECT ABI DUZELTMESI ====");
+    ScLog("==== ImguimDemo SAHNE-DLL v8.8 — ALT-TAB KORUMASI + YARIM-KARE DOGRULAMA KALKANI ====");
     ScLog("[ATTACH] pid=%lu bit=%u dll=%s", (unsigned long)GetCurrentProcessId(),
           (unsigned)(sizeof(void*) * 8), g_selfName);
     ScLog("[ATTACH] dosyalar (DLL'IN yanina): ImguimDemo_debug.txt / _status.txt / cokusta _crash.txt + _crash.dmp");
@@ -3812,6 +3814,38 @@ static long ScGetPS(void* d, unsigned long* h) { return ((long(__stdcall*)(void*
 static long ScSetFVF9(void* d, unsigned long f) { return ((long(__stdcall*)(void*, unsigned long))(*(void***)d)[g_scTab->SetFVF])(d, f); }
 static long ScGetFVF9(void* d, unsigned long* f) { return ((long(__stdcall*)(void*, unsigned long*))(*(void***)d)[g_scTab->GetFVF])(d, f); }
 
+// ---- v8.8 — SAHNE bağlamını GÜVENLE YIK (çöküş sonrası) ----------------------
+// Kare NewFrame..Render arasında YARIDA kalmış olabilir (çöküş kare ortasında
+// yakalandı). Yarım kare açık kalmış bağlamda yeniden NewFrame çağırmak ImGui
+// doğrulamasını PATLATIR: "Forgot to call Render() or EndFrame() at the end of
+// the previous frame?" (imgui.cpp:10169 — kullanıcının ekranda gördüğü Abort/
+// Retry/Ignore kutusu tam olarak buydu). Çöküş yakalandığı AN bağlam yıkılır;
+// sahneye yeniden girilince (F9) ScFrame TAZE bağlam açar → kutu imkânsızlaşır.
+static void ScCtxNukeRaw() {
+    if (g_scCtx) {
+        ImGui::SetCurrentContext(g_scCtx);
+        ImGui::DestroyContext(g_scCtx);       // yarım kare de içinde temizlenir
+        g_scCtx = nullptr;
+    }
+    if (g_scFontTex) {
+        ((long(__stdcall*)(void*))(*(void***)g_scFontTex)[2])(g_scFontTex);   // Release
+        g_scFontTex = nullptr;
+    }
+    g_scFrameOpen = 0;
+}
+#if defined(_MSC_VER)   // SEH korumalı: yıkımın kendisi de çökerse yakala (oyun yaşasın)
+static void ScCtxNuke() {
+    __try {
+        ScCtxNukeRaw();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_scCtx = nullptr; g_scFontTex = nullptr; g_scFrameOpen = 0;
+        ScLog("[COKUS] baglam yikimi sirasinda ikinci istisna — baglam birakildi (ilk cokus raporu gecerli)");
+    }
+}
+#else
+static void ScCtxNuke() { ScCtxNukeRaw(); }   // x86 MinGW: çökerse VEH raporlar
+#endif
+
 // ---- EndScene kancası (mt2hook v2.2/v2.4 dersleriyle) -----------------------
 typedef long (__stdcall* ScFnEndScene)(void* self);
 static bool ScPatchVt(void* dev);          // (aşağıda tanımlı — ileri bildirim)
@@ -3832,12 +3866,18 @@ static long __stdcall ScEndScene(void* self) {
         if (g_sceneMode) {                         // F9 DIŞARIDA = kanca pasif
             if (InterlockedCompareExchange(&g_scBusy, 1, 0) == 0) {   // v8.1: gerçek giriş kilidi
                 int gr = ScFrameGuarded(self);    // v8.6: SEH korumalı (MSVC/x64)
-                InterlockedExchange(&g_scBusy, 0);
                 if (gr) {                         // v8.6: çöküş YAKALANDI — oyun YAŞAR
+                    // v8.8: kare YARIDA kalmıştır (NewFrame açık, Render/EndFrame
+                    // ÇAĞRILAMADI). Bağlamı KİLİT HÂLÂ BİZDEYKEN yık — SceneShutdown
+                    // ile çift yıkım yarışı olmaz (o busy'yi bekler); yeniden sahneye
+                    // girilince TAZE bağlam açılır → NewFrame doğrulaması
+                    // (imgui.cpp:10169 "Forgot to call Render()/EndFrame()") imkânsız.
+                    ScCtxNuke();
                     g_sceneMode = false;          // kanca pasif
                     ScUnhookDev(self);            // vtable'ı HEMEN geri koy (bu thread'de güvenli)
                     InterlockedExchange(&g_scFallReq, 1);   // render thread → pencere modu
                 }
+                InterlockedExchange(&g_scBusy, 0);
             }
         }
         ++g_scFrames;
@@ -4208,7 +4248,13 @@ static void ScFrame(void* dev) {
     g_scStage = "girdi";
     ScInputPoll();                               // v8.5: girdi — OYUN thread'inde, güvenli
     g_scStage = "NewFrame";
+    if (g_scFrameOpen) {                         // v8.8: önceki kare KAPANMAMIŞSA kapat —
+        ImGui::EndFrame();                       // NewFrame'teki "Forgot to call Render()/
+        g_scFrameOpen = 0;                       // EndFrame()" doğrulamasını ÖNLER
+        ScLog("[SAHNE] yarida kalmis kare EndFrame ile kapatildi (dogrulama onlendi)");
+    }
     ImGui::NewFrame();
+    g_scFrameOpen = 1;
     IMOD::App* app = IMOD::g_app;
     if (app) app->Floating = true;               // formlar SAHNEDE yüzen pencereler
     g_scStage = "form-cizim";
@@ -4222,6 +4268,7 @@ static void ScFrame(void* dev) {
     }
     g_scStage = "ImGui-Render";
     ImGui::Render();
+    g_scFrameOpen = 0;                           // v8.8: kare kapandı (Render = EndFrame + çizim verisi)
     if (vis > 0) {
         if (!g_scFontTex) ScEnsureFont(dev);
         g_scStage = g_scFontTex ? "cizim" : "font-bekleniyor";
@@ -4301,7 +4348,30 @@ static int ScWatchRecheck() {
             }
         }
     }
-    if (now - g_scWatchT > 15000) return 2;        // 15 sn'dir kımıldamıyor
+    // v8.8 ALT-TAB DÜZELTMESİ: oyun penceresi ARKA PLANDA mı? (alt-tab /
+    // minimize / başka uygulama önde) → oyunun render döngüsü DURUR, kancaya
+    // kare gelmez; sessizlik NORMALDİR. v8.7'de bu durum 15 sn sonra yanlışlıkla
+    // PENCERE moduna düşürüyordu ("alt-tab yapınca sanki F9'a basmışım sahneden
+    // çıkıyor" hatası). Artık sayaç tazelenir, SAHNE modu KORUNUR — oyuna dönünce
+    // çizim KENDİLİĞİNDEN sürer (F9 GEREKMEZ). Pencere moduna düşüş yalnız oyun
+    // ÖN PLANDA ve kanca GERÇEKTEN sessizse (gerçek arıza) gerçekleşir.
+    if (g_scWnd && !IsWindow(g_scWnd)) g_scWnd = FindHostWnd();   // pencere yeniden doğmuş olabilir
+    bool arka = true;                            // pencere hiç yoksa: geçiş var say — bekle
+    if (g_scWnd && IsWindow(g_scWnd)) {
+        HWND fg = GetForegroundWindow();
+        arka = IsIconic(g_scWnd) || !fg || fg != g_scWnd;
+    }
+    static bool s_arkaLog = false;               // geçişi BİR kez logla (log seli yok)
+    if (arka) {
+        if (!s_arkaLog) {
+            ScLog("[BEKCI] oyun arka planda (alt-tab/kucuk) — sessizlik NORMAL, sahne modu KORUNUYOR");
+            s_arkaLog = true;
+        }
+        g_scWatchT = now;                        // sessizlik beklendik — sayacı tazele
+        return 0;
+    }
+    s_arkaLog = false;
+    if (now - g_scWatchT > 15000) return 2;        // 15 sn'dir kımıldamıyor (ön planda!)
     return 0;
 }
 
@@ -4310,7 +4380,7 @@ static bool SceneEnter() {
     if (g_scInstalled) { ScWatchKick(); return true; }   // v8.1: kanca yerinde (F9 dönüşleri)
     ScLogOpen();
     ScProbeDbgHelp();                             // v8.6: minidump için dbghelp (bir kez)
-    ScLog("[SAHNE v8.7] Panel: SCENE — sahne yukleyici baslatiliyor (lpd3d gibi; cokus adli bilimi aktif)");
+    ScLog("[SAHNE v8.8] Panel: SCENE — sahne yukleyici baslatiliyor (lpd3d gibi; cokus adli bilimi aktif)");
     const ScApiTable* tabs[2] = { &SC_D3D8, &SC_D3D9 };
     HMODULE dlls[2] = { GetModuleHandleA("d3d8.dll"), GetModuleHandleA("d3d9.dll") };
     {
@@ -4418,16 +4488,29 @@ static void SceneShutdown() {
     if (!g_scTab) return;
     g_sceneMode = false;                      // v8.6: ÖNCE pasif — yeni kare girmesin
     ScWaitBusy(2000);                         // v8.6: içerideki kare bitsin (yıkım yarışı YOK)
+    // v8.8: oyun thread'i karede TAKILDIYSA (ör. form olay işleyicisinde açık
+    // MessageBox) 2 sn sonra bile busy düşmez. Bağlamı/dokuyu oyun thread'inin
+    // AYAKLARI ALTINDAN yıkmak use-after-free çöküşü olur (oyun thread'i kareye
+    // döner, bağlam artık serbest bellektedir). Bilinçli BIRAKILIR: tek seferlik,
+    // zararsız sızıntı; sahne yeniden kurulursa ScFrame TAZE bağlam açar.
+    bool takildi = (g_scBusy != 0);
+    if (takildi) ScLog("[SON] oyun thread'i hala karede — baglam bilincli birakildi (cift yikim YOK)");
     ScUnhook();                               // v8.6: vtable'ı eski haline getir
     // v8.5: artık oyun penceresi alt sınıfı YOK — yalnız kendi gizli
     // raw-input pencereimizi yıkıyoruz (BİZİM thread'te yaratıldı, burası da
     // render thread → güvenli)
     if (g_inWnd) { DestroyWindow(g_inWnd); g_inWnd = nullptr; }
-    if (g_scFontTex) {                        // v8.1: font dokusunu bırak (yeniden girilebilirlik)
-        ((long(__stdcall*)(void*))(*(void***)g_scFontTex)[2])(g_scFontTex);
+    if (!takildi) {
+        if (g_scFontTex) {                    // v8.1: font dokusunu bırak (yeniden girilebilirlik)
+            ((long(__stdcall*)(void*))(*(void***)g_scFontTex)[2])(g_scFontTex);
+            g_scFontTex = nullptr;
+        }
+        if (g_scCtx) { ImGui::SetCurrentContext(g_scCtx); ImGui::DestroyContext(g_scCtx); g_scCtx = nullptr; }
+    } else {
+        g_scCtx = nullptr;                    // sahiplik bırak — YIKMA (kullanan var)
         g_scFontTex = nullptr;
+        g_scFrameOpen = 0;
     }
-    if (g_scCtx) { ImGui::SetCurrentContext(g_scCtx); ImGui::DestroyContext(g_scCtx); g_scCtx = nullptr; }
     ScLog("[SON] sahne kapatildi (kare=%u)", g_scFrames);
     // v8.1: durumu sıfırla — imod_stop/imod_start sonrası yeniden kurulabilsin
     g_scInstalled = 0; g_scDev = nullptr; g_scOrig = nullptr;
@@ -4499,7 +4582,7 @@ static const char* kScenePend = R"SPD(        // v8.0/v8.1: SAHNE bekleniyor —
             if (scw == 2 && !g_scFellBack) {
                 g_scFellBack = true;
                 g_sceneMode = false;
-                ScWaitBusy(500);                    // v8.6: içerideki kare bitsin
+                ScWaitBusy(2000);                   // v8.8: içerideki kare bitsin (500→2000: takılan kareye daha çok süre)
                 if (IMOD::g_app) IMOD::g_app->Floating = false;
                 if (!BkGlobalReady()) CreateDevice();   // v8.4: backend'e gore
                 for (auto* hh : g_hosts)
@@ -4510,6 +4593,36 @@ static const char* kScenePend = R"SPD(        // v8.0/v8.1: SAHNE bekleniyor —
             }
         }
 )SPD";
+
+// v8.8 — SAHNE'YE ÖZEL render-thread blokları (yalnız "Panel: SCENE" DLL'lerinde
+// var): kancasız (Panel: VAR/YOK) DLL'lerde bu semboller HiÇ TANIMLI DEĞİLDİ —
+// v8.6/v8.7'de SEH kurtarma bloğu koşulsuz eklendiği için SCENE OLMAYAN DLL
+// derlemesi KIRIKTI (audit bulgusu; v8.8'de placeholder'a alındı).
+static const char* kSceneStat = R"SST(
+        // v8.6: DURUM KALP ATIŞI — ImguimDemo_status.txt (injector.exe BUNU izler)
+        {
+            static DWORD s_statT = 0;
+            if (!s_statT || tNow - s_statT > 1000) { s_statT = tNow; ScStatusHeartbeat(); }
+        }
+)SST";
+static const char* kSceneRescue = R"SCR(
+        // v8.6: SEH KURTARMA — sahnede çöküş yakalandı (oyun YAŞIYOR):
+        // formlar PENCERE moduna taşınır; NEDENİ ImguimDemo_crash.txt'te yazar
+        if (InterlockedExchange(&g_scFallReq, 0) != 0 && g_sceneMode) {
+            g_sceneMode = false;
+            ScWaitBusy(2000);                      // v8.8: 500→2000 (takılan kareye süre)
+            if (g_scBusy != 0)
+                ScLog("[KURTARMA] oyun thread'i karede takildi — pencere modu yine de aciliyor");
+            ScUnhook();                            // kanca inmiş olmalı; garantiyi al
+            if (IMOD::g_app) IMOD::g_app->Floating = false;
+            if (!BkGlobalReady()) CreateDevice();   // v8.4: backend'e göre
+            for (auto* hh : g_hosts)
+                if (hh->hwnd && !IsWindowVisible(hh->hwnd) && hh->form->Visible)
+                    ShowWindow(hh->hwnd, SW_SHOW);
+            ScLog("[KURTARMA] sahnede cokus YAKALANDI (SEH) — formlar PENCERE modunda, oyun yasiyor");
+            ScLog("           cokusun NEDENI: ImguimDemo_crash.txt (DLL'IN yaninda) — gonderin!");
+        }
+)SCR";
 
 // v7.9 — F9 gövdesi (SCENE OLMAYAN DLL'ler): VAR <-> YOK — birebir korunur
 static const char* kF9V79 = R"F9V(            g_ownWin = !g_ownWin;
@@ -4924,10 +5037,8 @@ static DWORD WINAPI RenderThread(LPVOID) {
         float dt = (tNow - tPrev) / 1000.0f; if (dt > 0.25f) dt = 0.25f;
         tPrev = tNow;
         // v8.6: DURUM KALP ATIŞI — ImguimDemo_status.txt (injector.exe BUNU izler)
-        {
-            static DWORD s_statT = 0;
-            if (!s_statT || tNow - s_statT > 1000) { s_statT = tNow; ScStatusHeartbeat(); }
-        }
+        // (v8.8: SCENE'e özgü — kancasız DLL'de kalp atışı YOK, placeholder ile gelir)
+__SCENESTAT__
         // INSERT tuşu → menüyü aç/kapa (imod_toggle() isteği de burada uygulanır)
         bool ins = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
         bool wantToggle = (ins && !insPrev) || InterlockedExchange(&g_toggleReq, 0) != 0;
@@ -4946,20 +5057,7 @@ static DWORD WINAPI RenderThread(LPVOID) {
 __F9BODY__
         }
 __SCENEPEND__
-        // v8.6: SEH KURTARMA — sahnede çöküş yakalandı (oyun YAŞIYOR):
-        // formlar PENCERE moduna taşınır; NEDENİ ImguimDemo_crash.txt'te yazar
-        if (InterlockedExchange(&g_scFallReq, 0) != 0 && g_sceneMode) {
-            g_sceneMode = false;
-            ScWaitBusy(500);
-            ScUnhook();                            // kanca inmiş olmalı; garantiyi al
-            if (IMOD::g_app) IMOD::g_app->Floating = false;
-            if (!BkGlobalReady()) CreateDevice();   // v8.4: backend'e göre
-            for (auto* hh : g_hosts)
-                if (hh->hwnd && !IsWindowVisible(hh->hwnd) && hh->form->Visible)
-                    ShowWindow(hh->hwnd, SW_SHOW);
-            ScLog("[KURTARMA] sahnede cokus YAKALANDI (SEH) — formlar PENCERE modunda, oyun yasiyor");
-            ScLog("           cokusun NEDENI: ImguimDemo_crash.txt (DLL'IN yaninda) — gonderin!");
-        }
+__SCENERESCUE__
 
         if (!app.AnyVisible()) {
             // tüm formlar kapalı → pencereleri gizle ve INSERT'i bekle;
@@ -5925,6 +6023,10 @@ std::string EmitMainCpp() {
             s.replace(q, 10, sc ? kF9Scene : kF9V79);
         for (size_t q = 0; (q = s.find("__SCENEPEND__")) != std::string::npos; )
             s.replace(q, 13, sc ? kScenePend : "");
+        for (size_t q = 0; (q = s.find("__SCENESTAT__")) != std::string::npos; )
+            s.replace(q, 13, sc ? kSceneStat : "");
+        for (size_t q = 0; (q = s.find("__SCENERESCUE__")) != std::string::npos; )
+            s.replace(q, 15, sc ? kSceneRescue : "");
         for (size_t q = 0; (q = s.find("__SCENEFOREN__")) != std::string::npos; )
             s.replace(q, 14, sc ? "        ScDbgInit();                       // v8.6: debug log + ÇÖKÜŞ ADLİ BİLİMİ (VEH+SUEF) — İLK İŞ" : "");
         for (size_t q = 0; (q = s.find("__SCENEFORENOFF__")) != std::string::npos; )
@@ -6430,7 +6532,7 @@ bool EmitProject(const std::string& folder) {
         sig += " theme=" + std::to_string(g_settings.themeId);
         sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
         sig += " vs=" + std::to_string(g_settings.vsYear);
-        sig += " fw=14";  // v8.7 çerçeve sürümü — UnlockRect ABI düzeltmesi
+        sig += " fw=15";  // v8.8 çerçeve sürümü — alt-tab koruması + yarım-kare kalkanı
                              // düzeltmeleri: (1) çöküş nedeni .txt'ye düşer
                              // (ImguimDemo_debug/_status/_crash.txt) ve injector
                              // gösterir; (2) SEH koruması — sahne çökerse oyun
@@ -6626,6 +6728,15 @@ bool EmitProject(const std::string& folder) {
                   "    UnlockRect(Level) this+Level=2 parametredir; v8.6 tek this gonderiyordu\n"
                   "    (MSVC x86'da d3d8.dll icinde cokus + ESP kaymasi; GCC'de sessiz).\n"
                   "    Simdi (tex, 0) gonderilir — font kurulumu ABI-temiz.\n";
+            rd += "  * v8.8 ALT-TAB KORUMASI: oyun arka plana gecince (alt-tab/\n"
+                  "    kucultme) SAHNE modu artik DUSMEZ — sessizlik normaldir, bekci\n"
+                  "    bekler; oyuna donunce cizim kendiliginden surer (F9 gerekmez).\n"
+                  "    Pencere moduna otomatik dusus yalniz oyun ON PLANDAYSA ve kanca\n"
+                  "    15 sn gercekten sessizse (gercek ariza) yapilir.\n";
+            rd += "  * v8.8 YARIM-KARE KALKANI: cokus kare ortasinda yakalanirsa ImGui\n"
+                  "    baglami yikilir, yeniden giriste TAZE acilir; kapanmamis kare olsa\n"
+                  "    bile giriste EndFrame ile kapatilir — 'Forgot to call Render()/\n"
+                  "    EndFrame()' dogrulama kutusu (imgui.cpp:10169) artik IMKANSIZ.\n";
             rd += "    + [HB] kalp atisi + [ES] ilk tetiklenme kaniti)\n";
             rd += "  * Elle kontrol (GetProcAddress): imod_start() / imod_stop() / imod_toggle() / imod_mode()\n";
             rd += "  * fonts/ klasorunu DLL'IN YANINA kopyalayin (fontlar DLL'in klasorunde aranir)\n";

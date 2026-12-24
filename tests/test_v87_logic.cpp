@@ -17,7 +17,7 @@
 //    B) Tek-parametre formu KALDIRILDI (regresyon)
 //    C) LockRect (5 parametre) ve CreateTexture (8) bozulmadı
 //    D) Diğer COM çağrılarının argüman sayıları (Release=1, SetRS=3, ...)
-//    E) v8.7 imzaları (başlık, fw=14, README notu)
+//    E) v8.7 imzaları (başlık, fw=15, README notu)
 // ============================================================================
 #include "../src/buildint.h"
 #include "../src/imgod.h"
@@ -117,10 +117,10 @@ int main() {
     ck("EndScene kancasi 1 (this)", HAS(dm, "typedef long (__stdcall* ScFnEndScene)(void* self);"));
 
     printf("== E) v8.7 imzaları ==\n");
-    ck("SAHNE-DLL v8.7 başlığı", HAS(dm, "SAHNE-DLL v8.7"));
-    ck("[SAHNE v8.7] yükleyici satırı", HAS(dm, "[SAHNE v8.7]"));
-    ck("COKUS RAPORU (v8.7)", HAS(dm, "COKUS RAPORU (v8.7)"));
-    ck("fw=14 imzası", HAS(dm, "fw=14"));
+    ck("SAHNE-DLL v8.8 başlığı (v8.7'den yükseltildi)", HAS(dm, "SAHNE-DLL v8.8"));
+    ck("[SAHNE v8.8] yükleyici satırı", HAS(dm, "[SAHNE v8.8]"));
+    ck("COKUS RAPORU (v8.8)", HAS(dm, "COKUS RAPORU (v8.8)"));
+    ck("fw=15 imzası", HAS(dm, "fw=15"));
     ck("README kök-neden notu (UnlockRect ABI)", HAS(JoinPathA(pd, "README.md"), "UnlockRect"));
     ck("README v8.7 düzeltme notu", HAS(JoinPathA(pd, "README.md"), "v8.7 KOK-NEDEN"));
 

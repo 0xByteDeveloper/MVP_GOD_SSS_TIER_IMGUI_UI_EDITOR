@@ -131,7 +131,8 @@ int main() {
        HAS(dm, "g_sceneMode = false;                      // v8.6: ÖNCE pasif"));
     ck("F9 SAHNE→DISARIDA: kare yarışı beklenir",
        HAS(dm, "ScWaitBusy(500);                    // v8.6: oyun thread'i kareden çıksın"));
-    ck("bekçi düşüşü de bekler", HAS(dm, "ScWaitBusy(500);                    // v8.6: içerideki kare bitsin"));
+    ck("bekçi düşüşü de bekler (v8.8: 500→2000 ms)",
+       HAS(dm, "ScWaitBusy(2000);                   // v8.8: içerideki kare bitsin"));
 
     printf("== F) HAZIR OFSET YOK — exe-desen bulucu ==\n");
     ck("SC_KNOWN tablosu KALDIRILDI", NOHAS(dm, "SC_KNOWN"));

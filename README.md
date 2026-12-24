@@ -1,4 +1,4 @@
-# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.7)
+# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.8)
 
 M2GodWin32 Faz 2.30 evreninin **saf Dear ImGui** dönüşümü: WYSIWYG form tasarımcısı +
 kod üreticisi + **Proje Yöneticisi**. Editör tamamen ImGui ile çizilir; ürettiği projeler
@@ -201,6 +201,66 @@ tests/                17 Wine senaryosu + mantık testleri (v7..v8.4) + make_sdk
 - v7.1: otomatik senkron + çift tık → işleyiciye git + gövde koruma
 - v7: proje oluşturucu + geçmiş + imgui_sdk referans modu
 - v6: TextBox dikey boyut, groupbox reparent/kırpma, etiket gizleme (önceki README'ler zip içinde)
+
+## v8.8 — ALT-TAB KORUMASI + YARIM-KARE KALKANI + SNAPLINE HİZALAMA KILAVUZLARI
+
+### 1) ALT-TAB: SAHNE modu artık DÜŞMÜYOR (kullanıcı: "alt-tab yaptığımda f9'a
+### basmış gibi scenesiz moda geçiyor, tekrar f9'a basarsam düzeliyor")
+
+**Kök neden:** SAHNE bekçisi (ScWatchRecheck) kancayı 15 sn "sessiz" kalınca
+pencere moduna düşürüyordu. Oyun ARKA PLANA geçince (alt-tab / minimize)
+render döngüsü DURAR → kancaya kare gelmez → sessizlik NORMALDİ ama bekçi
+bunu "arıza" sanıp formları pencere moduna taşıyordu.
+
+**Düzeltme:** sessizlik düşüş sayılmadan ÖNCE oyun penceresi durumu denetlenir
+(`IsIconic` + `GetForegroundWindow`): arka plandaysa sayaç tazelenir, SAHNE
+KORUNUR — oyuna dönünce çizim kendiliğinden sürer (F9 GEREKMEZ). Pencere
+moduna otomatik düşüş yalnız oyun ÖN PLANDAYSA ve kanca 15 sn gerçekten
+sessizse (gerçek arıza) yapılır. Oyun penceresi yeniden doğarsa (tam ekran
+geçişi) yeniden aranır.
+
+### 2) "Forgot to call Render()/EndFrame()" doğrulama kutusu (imgui.cpp:10169)
+### ARTIK İMKÂNSIZ (kullanıcının Abort/Retry/Ignore ekran görüntüsü)
+
+**Kök neden:** çöküş kare ORTASINDA yakalanırsa (NewFrame açılmış, Render
+çağrılamamış) ImGui bağlamında YARIM kare açık kalıyordu. Sahneye yeniden
+girilince (F9) yeni NewFrame → ImGui doğrulaması patlıyordu.
+
+**Düzeltme (çift kalkan):**
+- `g_scFrameOpen` takibi: ScFrame girişinde önceki kare kapanmamışsa
+  `ImGui::EndFrame()` ile KAPATILIR (doğrulama önlenir).
+- Çöküş anında `ScCtxNuke()` (SEH korumalı): bağlam yıkılır; yeniden girişte
+  TAZE bağlam açılır. Kilitleme sırası düzeltildi: nükleer yıkım → kanca in →
+  pencere modu isteği → busy kilidi bırakılır (çift yıkım yarışı yok).
+
+### 3) SNAPLINE HİZALAMA KILAVUZLARI — VS2019 tasarımcı davranışı (yeni özellik)
+
+Kullanıcı: *"button1'i sürükleme modundayken yakınına sürüklediğimde, yakınsa
+onunla AYNI HIZAYA koyuyor — x ekseninde ise x'e, y ekseninde ise y'ye
+hizalıyor"* — WinForms/VS tasarımcısındaki mavi snapline kılavuzlarının aynısı:
+- Sürüklenen grubun (tek/çoklu seçim) sol/sağ/merkez X ve üst/alt/merkez Y
+  kenarları diğer nesnelerin aynı kenarlarına 6 px içindeyse YAPIŞIR +
+  canlı MAVİ kılavuz çizgisi çizilir (çizgi iki nesneyi de kapsar).
+- Form kenarları ve form merkezi de hedeftir (form boyunca uzanan çizgi).
+- Izgara (grid) açıkken hizalama KAZANIR (VS davranışı); ALT basılıyken
+  snapline geçici kapatılır (VS'deki gibi).
+
+### 4) AUDIT: kancasız (Panel: VAR/YOK) DLL üretimi v8.6'dan beri DERLENEMİYORDU
+
+v8.6'da eklenen SEH kurtarma bloğu + durum kalp atışı, SAHNE'ye özgü
+sembolleri (`g_scFallReq`/`ScLog`/`ScWaitBusy`/...) koşulsuz kullanıyordu →
+Panel: VAR/YOK DLL şablonu 7 derleme hatası veriyordu. v8.8'de bu bloklar
+`__SCENESTAT__`/`__SCENERESCUE__` placeholder'ına alındı (yalnız SCENE
+DLL'lerinde üretilir). Ayrıca: SceneShutdown'da oyun thread'i karede takılırsa
+bağlam bilinçli BIRAKILIR (use-after-free yok); pencere modu düşüş bekleme
+süreleri 500→2000 ms.
+
+**Doğrulama:** mantık testleri 610 PASS / 0 FAIL (v8.8: 47 — snapline birim
++ alt-tab + yarım-kare + kancasız DLL); MinGW derleme matrisi 14/14
+(x86+x64, dx8..dx12, kancasız+SCENE); snapline Wine E2E görsel+ölçüm
+(kılavuz çizgisi kanıtı + ızgara kapalıyken 237→240 hizalama); MSVC SEH dalı
+clang -D_MSC_VER=1930 i686 sözdizimi kanıtı. fw=15 imzası (eski projeler
+açılınca şablon otomatik yenilenir).
 
 ## v8.7 — SAHNE FONT ÇÖKÜŞÜ KÖK-NEDEN DÜZELTMESİ: UnlockRect ABİ'si (Level parametresi)
 

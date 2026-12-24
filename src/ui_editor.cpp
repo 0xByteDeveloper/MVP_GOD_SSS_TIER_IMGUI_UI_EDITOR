@@ -1134,6 +1134,45 @@ static void DrainInject() {
         } else i++;
     }
 }
+// v8.8 — planlı ekran görüntüsü: sürükleme SIRASINDA (tuş basılıyken) kare yakala
+// (snapline kılavuz çizgisi yalnız sürükleme ortasında görünürdür)
+static int         s_shotAtFrame = -1;
+static std::string s_shotPath;
+static void SelftestShotBmp(const std::string& p) {
+    HWND hwnd = (HWND)g_mainHwnd;
+    if (!hwnd || p.empty()) return;
+    RECT rc; GetWindowRect(hwnd, &rc);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    HDC hdcScreen = GetDC(nullptr);
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    HBITMAP hbmp = CreateCompatibleBitmap(hdcScreen, w, h);
+    HGDIOBJ old = SelectObject(hdcMem, hbmp);
+    BitBlt(hdcMem, 0, 0, w, h, hdcScreen, rc.left, rc.top, SRCCOPY);
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w; bmi.bmiHeader.biHeight = -h;   // üstten-aşağı
+    bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 24;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    int stride = (w * 3 + 3) & ~3;
+    std::vector<unsigned char> px((size_t)stride * h);
+    GetDIBits(hdcMem, hbmp, 0, h, px.data(), &bmi, DIB_RGB_COLORS);
+    BITMAPFILEHEADER fh = {};
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+    fh.bfSize = fh.bfOffBits + (DWORD)(stride * h);
+    FILE* f = fopen(p.c_str(), "wb");
+    if (f) {
+        fwrite(&fh, 1, sizeof fh, f);
+        fwrite(&bmi.bmiHeader, 1, sizeof(BITMAPINFOHEADER), f);
+        fwrite(px.data(), 1, px.size(), f);
+        fclose(f);
+        s_status = "screenshot " + p;
+    } else s_status = "screenshot: dosya a\303\207\304\261lamad\304\261";
+    SelectObject(hdcMem, old);
+    DeleteObject(hbmp);
+    DeleteDC(hdcMem);
+    ReleaseDC(nullptr, hdcScreen);
+}
 // v8.2: Derleme Merkezi eylemleri (tanım aşağıda — selftest erken erişir)
 static void DoBuildOne();
 static void DoBuildToplu();
@@ -1146,6 +1185,10 @@ static EditorState* s_selftestEs = nullptr;
 static void SelftestStep() {
     if (!s_selftestActive) return;
     DrainInject();
+    if (s_shotAtFrame >= 0 && s_selftestFrame >= s_shotAtFrame) {   // v8.8: sürükleme-ortası görüntüsü
+        SelftestShotBmp(s_shotPath);
+        s_shotAtFrame = -1;
+    }
     if (s_selftestWaitUntil >= 0) {
         if (s_selftestFrame < s_selftestWaitUntil) return;
         s_selftestWaitUntil = -1;
@@ -1622,44 +1665,60 @@ static void SelftestStep() {
                 s_status = "type " + s;
             }
         }
+        else if (cmd == "draghold") {
+            // v8.8: draghold <isim> <dx> <dy> — nesneyi GÖVDESİNDEN sürükle ve
+            // tuş BASILI TUT (bırakma yok). Snapline kılavuz çizgisi ekranda
+            // KALIR → dışarıdan (x11snap) ekran görüntüsü alınabilir.
+            std::string n; int dx, dy; iss >> n >> dx >> dy;
+            HWND hwnd = (HWND)g_mainHwnd;
+            float rx, ry, rw, rh;
+            if (hwnd && canvas::ObjRectOf(n, &rx, &ry, &rw, &rh)) {
+                int x1 = (int)(rx + rw * 0.5f), y1 = (int)(ry + rh * 0.5f);
+                Inject(0, WM_MOUSEMOVE, 0, MAKELPARAM(x1, y1));
+                Inject(0, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x1, y1));
+                Inject(2, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x1 + dx / 2, y1 + dy / 2));
+                Inject(4, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x1 + dx, y1 + dy));
+                s_status = "draghold " + n;
+            }
+        }
+        else if (cmd == "release") {
+            // v8.8: release — sol tuşu MEVCUT konumda bırak (fare ZIPLAMAZ;
+            // draghold ile tutulan sürükleme güvenle tamamlanır)
+            HWND hwnd = (HWND)g_mainHwnd;
+            if (hwnd) {
+                POINT pt; GetCursorPos(&pt); ScreenToClient(hwnd, &pt);
+                PostMessageA(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(pt.x, pt.y));
+                s_status = "release";
+            }
+        }
+        else if (cmd == "dragsnap") {
+            // v8.8: dragsnap <isim> <dx> <dy> <bmp> — nesne GÖVDESİNDEN sürükle;
+            // hedef noktaya varınca (tuş HÂLÂ BASILI) ekran görüntüsü al (kılavuz
+            // çizgisi görünür olmalı), sonra AYNI noktada bırak (fare zıplamaz —
+            // snapline konumu ölçümü bozulmaz).
+            std::string n, bmp; int dx, dy; iss >> n >> dx >> dy;
+            std::getline(iss, bmp); bmp = TrimA(bmp);
+            HWND hwnd = (HWND)g_mainHwnd;
+            float rx, ry, rw, rh;
+            if (hwnd && canvas::ObjRectOf(n, &rx, &ry, &rw, &rh)) {
+                int x1 = (int)(rx + rw * 0.5f), y1 = (int)(ry + rh * 0.5f);
+                int x2 = x1 + dx, y2 = y1 + dy;
+                Inject(0, WM_MOUSEMOVE, 0, MAKELPARAM(x1, y1));
+                Inject(0, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x1, y1));
+                Inject(2, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x1 + dx / 2, y1 + dy / 2));
+                Inject(4, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x2, y2));
+                s_shotAtFrame = s_selftestFrame + 6;    // tuş basılıyken görüntü
+                s_shotPath = bmp;
+                Inject(9, WM_LBUTTONUP, 0, MAKELPARAM(x2, y2));
+                s_status = "dragsnap " + n;
+            }
+        }
         else if (cmd == "screenshot") {
             // screenshot <yol> — editör penceresini BMP olarak yakala (görsel doğrulama:
             // tema kroması, araç kutusu arama, canvas WYSIWYG incelemesi)
+            // v8.8: gövde SelftestShotBmp'e taşındı (dragsnap da kullanıyor)
             std::string p; std::getline(iss, p); p = TrimA(p);
-            HWND hwnd = (HWND)g_mainHwnd;
-            if (hwnd && !p.empty()) {
-                RECT rc; GetWindowRect(hwnd, &rc);
-                int w = rc.right - rc.left, h = rc.bottom - rc.top;
-                HDC hdcScreen = GetDC(nullptr);
-                HDC hdcMem = CreateCompatibleDC(hdcScreen);
-                HBITMAP hbmp = CreateCompatibleBitmap(hdcScreen, w, h);
-                HGDIOBJ old = SelectObject(hdcMem, hbmp);
-                BitBlt(hdcMem, 0, 0, w, h, hdcScreen, rc.left, rc.top, SRCCOPY);
-                BITMAPINFO bmi = {};
-                bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-                bmi.bmiHeader.biWidth = w; bmi.bmiHeader.biHeight = -h;   // üstten-aşağı
-                bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 24;
-                bmi.bmiHeader.biCompression = BI_RGB;
-                int stride = (w * 3 + 3) & ~3;
-                std::vector<unsigned char> px((size_t)stride * h);
-                GetDIBits(hdcMem, hbmp, 0, h, px.data(), &bmi, DIB_RGB_COLORS);
-                BITMAPFILEHEADER fh = {};
-                fh.bfType = 0x4D42;
-                fh.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
-                fh.bfSize = fh.bfOffBits + (DWORD)(stride * h);
-                FILE* f = fopen(p.c_str(), "wb");
-                if (f) {
-                    fwrite(&fh, 1, sizeof fh, f);
-                    fwrite(&bmi.bmiHeader, 1, sizeof(BITMAPINFOHEADER), f);
-                    fwrite(px.data(), 1, px.size(), f);
-                    fclose(f);
-                    s_status = "screenshot " + p;
-                } else s_status = "screenshot: dosya a\303\247\304\261lamad\304\261";
-                SelectObject(hdcMem, old);
-                DeleteObject(hbmp);
-                DeleteDC(hdcMem);
-                ReleaseDC(nullptr, hdcScreen);
-            }
+            if (!p.empty()) SelftestShotBmp(p);
         }
         else if (cmd == "clickform") {
             // clickform <fx> <fy> — FORM-göreli koordinata tıkla (boş alan = form
