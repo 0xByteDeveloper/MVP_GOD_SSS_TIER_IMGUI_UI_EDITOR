@@ -1792,15 +1792,16 @@ void Draw(EditorState* es, ImGuiIO& io) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Nesnelerin yan\304\261ndaki metinler (\"Yaz\304\261\", \"Se\303\247enek\"...) — kapat\304\261nca canvas VE \303\274retilen kod etiketsiz \303\247izer");
         }
         ImGui::SameLine();
-        // v7.4 — "Panel: YOK/VAR": derlenen uygulama nas\304\261l a\303\247\304\261ls\304\261n?
-        //   YOK (varsay\304\261lan, v7.3 davran\304\261\305\237\304\261) : formlar 'IMOD — Uygulama' paneli
-        //                                      i\303\247inde Y\303\234ZEN pencerelerdir
-        //   VAR : uygulama a\303\247\304\261l\304\261\305\237 formunun KEND\304\260 OS penceresinde
-        //         a\303\247\304\261l\304\261r — TASARIM BOYUTUNDA (960x696 tasarlad\304\261ysan
-        //         pencere de 960x696 a\303\247\304\261l\304\261r; ba\305\237l\304\261k = formun Text'i)
+        // v7.5 — "Panel: VAR/YOK" (kullanıcı düzeltmesi — v7.4'te anlam tersdi):
+        //   VAR (varsayılan, klasik) : formlar 'IMOD — Uygulama' PANELİ içinde
+        //                              YÜZEN pencerelerdir — paneli Windows
+        //                              çerçevesinden, formu panel İÇİNDE sürüklersin
+        //   YOK : çerçeve YOK — form KENDİ ImGui penceresiyle masaüstünde açılır
+        //         (tasarım boyutunda); başlık çubuğundan ekranda istediğin gibi
+        //         sürüklenir (WS_POPUP + WM_NCHITTEST + X düğmesi)
         {
-            bool panelOn = forms::PanelApp();     // VAR = kendi penceresi (vurgulu)
-            if (panelOn) {
+            bool panelOn = forms::PanelApp();     // v7.5: VAR = konak pencere (YOK = özel mod, vurgulu)
+            if (!panelOn) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.34f, 0.26f, 0.12f, 0.95f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.36f, 0.16f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.48f, 0.22f, 1.0f));
@@ -1809,12 +1810,12 @@ void Draw(EditorState* es, ImGuiIO& io) {
                 forms::SetPanelApp(!panelOn);
                 g_modelDirty = true;      // otomatik senkron main.cpp + Render'lar\304\261 yenilesin
                 s_status = forms::PanelApp()
-                    ? "Panel: VAR — uygulama formun KEND\304\260 penceresinde, tasar\304\261m boyutunda a\303\247\304\261l\304\261r"
-                    : "Panel: YOK — formlar 'IMOD — Uygulama' paneli i\303\247inde y\303\274zen pencereler";
+                    ? "Panel: VAR \342\200\224 formlar 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen pencereler (klasik mod)"
+                    : "Panel: YOK \342\200\224 \303\247er\303\247eve yok: form KEND\304\260 ImGui penceresiyle masa\303\274st\303\274nde a\303\247\304\261l\304\261r; ba\305\237l\304\261k \303\247ubu\304\237undan ekranda serbest s\303\274r\303\274klenir";
             }
-            if (panelOn) ImGui::PopStyleColor(3);
+            if (!panelOn) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("VAR = derlenen uygulama a\303\247\304\261l\304\261\305\237 formun kendi penceresinde a\303\247\304\261l\304\261r (tasar\304\261m boyutunda, ba\305\237l\304\261k = form ad\304\261)\nYOK = formlar 'IMOD — Uygulama' i\303\247inde y\303\274zen pencereler (birka\303\247 form yan yana a\303\247\304\261labilir)\nAyar Forms.info'da saklan\304\261r — projeye \303\266zg\303\274nd\303\274r");
+                ImGui::SetTooltip("VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod \342\200\224 paneli Windows \303\247er\303\247evesinden, formu panel \304\260\303\207\304\260NDE s\303\274r\303\274klersin)\nYOK = \303\247er\303\247eve YOK: form KEND\304\260 ImGui penceresiyle masa\303\274st\303\274nde a\303\247\304\261l\304\261r (tasar\304\261m boyutunda) \342\200\224 ba\305\237l\304\261k \303\247ubu\304\237undan ekranda istedi\304\237in gibi s\303\274r\303\274klenir\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
         }
         ToolbarSep();
         ImGui::Text("%s | %s | motor: %s | \303\274retim: %s",

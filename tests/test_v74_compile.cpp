@@ -42,8 +42,8 @@ int main() {
     g_model.Add("Button", 60, 120);
     forms::SwitchTo(0);
 
-    // v7.4 ayarları: Panel VAR + açılış Form2 + TextBox'a kullanıcı kodu
-    forms::SetPanelApp(true);
+    // v7.5 ayarları: Panel YOK (kendi çerçevesiz penceresi) + açılış Form2 + TextBox'a kullanıcı kodu
+    forms::SetPanelApp(false);
     forms::SetStartupForm("Form2");
     g_modelDirty = true;
     std::string st, er;

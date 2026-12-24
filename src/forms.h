@@ -37,8 +37,8 @@ void SwitchTo(int index);          // aktif formu değiştir (aktif olana park/u
 std::string StartupForm();                     // "" = listedeki ilk form
 void SetStartupForm(const std::string& name);  // yalnız varolan forma işaretlenebilir
 int  StartupIndex();                           // açılış formunun indeksi (varsayılan 0)
-bool PanelApp();                               // true = "Panel: VAR" (uygulama formun kendi penceresinde)
-void SetPanelApp(bool on);                     // Forms.info'da kalıcı
+bool PanelApp();                               // v7.5: true = "Panel: VAR" (uygulama 'IMOD — Uygulama' konak penceresinde) / false = "Panel: YOK" (form kendi çerçevesiz penceresinde)
+void SetPanelApp(bool on);                     // Forms.info'da kalıcı (PanelVar anahtarı)
 
 // proje kaydet/yükle
 bool SaveProjectAs(const std::string& path);       // .imgod tek dosya (ProjectDir'e bağlar)

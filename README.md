@@ -81,8 +81,16 @@ tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2/v7.3) +
 ```
 
 ## Sürüm notları
+- v7.5: **PANEL ANLAMI DÜZELTİLDİ** (kullanıcı: "panel olayını yanlış anlamışsın") —
+  **Panel: VAR** = 'IMOD — Uygulama' konak penceresi VAR (formlar panel içinde yüzer),
+  **Panel: YOK** = çerçeve YOK: form KENDİ çerçevesiz (WS_POPUP) penceresiyle
+  masaüstünde — ImGui başlık çubuğundan SÜRÜKLENİR, kenarlarından BOYUTLANIR,
+  sağ üstte X düğmesi, görev çubuğunda düğmesi var. Eski Forms.info'ların
+  `PanelApp` anahtarı göçte TERSLENİR (projenin modu değişmez), yeni anahtar `PanelVar`,
+  main.cpp fw=4 göçü. Her iki mod MinGW+Wine altında derlenip görüntülendi;
+  sürükleme/boyutlandırma hit-test'i (WM_NCHITTEST) 10/10 doğrulandı.
 - v7.4: **IMOD adı** (IGOD→IMOD, eski ad alias), **CloseForm** (tam kapatma — state sıfırlanır),
-  **Panel: VAR/YOK** (uygulama formun kendi penceresinde, TASARIM boyutunda), **açılış formu
+  **Panel: VAR/YOK** (v7.5'te anlamı düzeltildi), **açılış formu
   işaretleme** (★), etiketler varsayılan gizli, imgui.ini kapalı (her açılışta tasarım boyutu),
   main.cpp fw=3 göçü, form boyut/başlık imzada (boyut değişince pencere güncellenir)
 - v7.3: formlar arası geçiş API'si (GotoForm/ShowForm/HideForm/Find + FormBase::Name),
@@ -160,7 +168,43 @@ Kullanım (mevcut eski projede, fw göçünden önce): `Hide();
 IGOD::g_app->Forms[0]->Show();` da çalışır (ilk kayıtlı ikincil form); fw=2 göçünden
 sonra temiz API: `IGOD::g_app->GotoForm("Form2");`
 
-## v7.4 — IMOD + CloseForm + Panel:VAR + Açılış Formu + WYSIWYG Boyut
+## v7.5 — PANEL ANLAMI DÜZELTİLDİ + ÇERÇEVESİZ FORM PENCERESİ
+
+Kullanıcı düzeltmesi: *"panel olayını sen yanlış anlamışsın — panel VAR iken dışta
+window olan (disindawindow); panel YOK iken imgui'nin dışında window OLMUYACAK,
+pencere kenarı olmayacak, imgui form olacak, istediğim gibi ekranda
+sürüklebilicem."*
+
+1. **Yeni (doğru) anlam**
+   - **Panel: VAR** (varsayılan): `IMOD — Uygulama` KONAK penceresi VAR — OS
+     çerçevesi + başlık çubuğu; formlar panel İÇİNDE yüzen ImGui pencereleri.
+     Paneli Windows çerçevesinden sürükler, formu da panel içinde taşırsın.
+   - **Panel: YOK**: çerçeve YOK — derlenen uygulama AÇILIŞ FORMUNUN KENDİ
+     penceresiyle masaüstünde açılır: `WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX`
+     (+ `WS_EX_APPWINDOW` → görev çubuğunda düğmesi). İstemci alanı = formun
+     TASARIM boyutu (960x696 tasarladıysan pencere 960x696).
+2. **Sürükleme & boyutlandırma (yeni — WM_NCHITTEST)**
+   - Formun ImGui başlık çubuğu şeridi `HTCAPTION` → pencereyi masaüstünde
+     istediğin gibi sürüklersin (Aero snap dahil).
+   - Kenarlar (6px) `HTLEFT/HTRIGHT/HTTOP/HTBOTTOM`, köşeler + sağ-alt 20px
+     tutamak `HTBOTTOMRIGHT` → çerçevesiz de olsa boyutlandırma çalışır.
+   - Sağ üstte küçük kırmızı **X** düğmesi (çerçevesiz pencerede OS kapatma
+     yoktu) → WM_CLOSE ile temiz kapanış. Alt+F4 de çalışır.
+   - `GotoForm/ShowForm` geçişinde pencere yeni formun tasarım boyutuna
+     uyarlanır (`App::SyncHost` + `HostResizeCB`); görev çubuğu başlığı = form Text'i.
+3. **Göç — eski projeler aynı modda kalır**
+   - v7.4 `Forms.info`'daki `PanelApp` anahtarının anlamı TERSDİ (1 = kendi
+     penceresi). v7.5 yüklerken TERSLENİR → projenin pencere modu DEĞİŞMEZ.
+   - Yeni anahtar `PanelVar` (1 = VAR/konak). Anahtar yoksa varsayılan VAR.
+   - main.cpp imzası fw=3 → fw=4: eski dosyalar otomatik yenilenir (işleyici
+     gövdeleri her zamanki gibi korunur).
+4. **Doğrulama**: her iki mod gerçek SDK ile MinGW'de derlendi + Wine/Xvfb
+   altında görüntülendi (YOK: çerçevesiz + ImGui başlık şeridi + kırmızı X;
+   VAR: çerçeveli konak + içinde yüzen form). Hit-test mantığı Wine altında
+   10/10 (başlık=HTCAPTION, gövde=HTCLIENT, X alanı=HTCLIENT, kenar/köşeler,
+   dışarısı=HTNOWHERE).
+
+## v7.4 — IMOD + CloseForm + Panel + Açılış Formu + WYSIWYG Boyut
 
 Kullanıcı talepleri: *"960x696 tasarladım ama exe 430x460 açılıyor" · "panel: yok/yok
 olan yapı ekle, imgui kendi penceresinde açılır böylece" · "IGOD yerine IMOD koy" ·
@@ -176,13 +220,12 @@ başlatmak istiyorum" · "defaultta etiketler kapalı olsun"*
    - Kök neden 2: form boyutu main.cpp imzasında değildi → boyut değişince eski
      boyut kalıyordu. İmzaya `sizes=` + `title=` eklendi.
 2. **Panel: YOK / Panel: VAR düğmesi (araç çubuğu — Etiketler'in yanı)**
-   - **YOK** (varsayılan, v7.3 davranışı): formlar `IMOD — Uygulama` konak
-     penceresi içinde YÜZEN ImGui pencereleridir (yan yana açılabilir).
-   - **VAR**: derlenen uygulama AÇILIŞ FORMUNUN KENDİ OS PENCERESİNDE açılır —
-     istemci alanı = formun TASARIM boyutu (960x696 → pencere 960x696), başlık =
-     formun Text'i, ImGui başlık çubuğu yok. `GotoForm` geçişlerinde pencere otomatik
-     yeni formun boyutuna/başlığına uyarlanır (`App::SyncHost` + `HostResizeCB`).
-   - Ayar `Forms.info`'da (`PanelApp`) — projeye özgü, kalıcı.
+   - (**v7.5'te anlamı DÜZELTİLDİ** — bkz. yukarıdaki v7.5 bölümü)
+   - **VAR** (v7.5 varsayılanı): formlar `IMOD — Uygulama` konak penceresi
+     içinde YÜZEN ImGui pencereleridir (yan yana açılabilir).
+   - **YOK**: çerçeve yok — form KENDİ çerçevesiz penceresiyle masaüstünde
+     (tasarım boyutunda, ImGui başlık çubuğundan sürüklenir, X düğmeli).
+   - Ayar `Forms.info`'da (`PanelVar`; eski `PanelApp` göçte terslenir) — projeye özgü, kalıcı.
 3. **Açılış formu işaretleme**
    - Form listesinde SATIRA SAĞ TIK → "Açılış formu yap (★)" (veya "Açılış Yap"
      düğmesi). Açılış formu ★ ile işaretlenir; derlenince uygulama İLK o formu

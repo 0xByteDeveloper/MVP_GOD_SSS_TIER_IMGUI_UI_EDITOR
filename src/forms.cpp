@@ -8,13 +8,16 @@ static std::vector<FormEntry> g_forms;
 static int g_active = 0;
 static std::string g_projectDir;
 
-// v7.4 — açılış formu + "Panel: VAR/YOK" üretim modu (Forms.info'da saklanır)
-//   PanelApp == false → "Panel: YOK" : formlar 'IMOD — Uygulama' paneli içinde
-//                                yüzen ImGui pencereleri (v7.3 davranışı)
-//   PanelApp == true  → "Panel: VAR" : derlenen uygulama formun KENDİ OS penceresinde
-//                                açılır — açılış formunun TASARIM boyutunda (WYSIWYG)
+// v7.5 — açılış formu + "Panel: VAR/YOK" üretim modu (Forms.info'da saklanır)
+//   PanelApp == true  → "Panel: VAR" : formlar 'IMOD — Uygulama' KONAK penceresi
+//                                içinde YÜZEN ImGui pencereleridir (klasik mod)
+//   PanelApp == false → "Panel: YOK" : çerçeve YOK — form KENDİ çerçevesiz
+//                                penceresiyle masaüstünde açılır (ImGui başlık
+//                                çubuğu = pencere; tasarım boyutunda, sürüklenir)
+// (v7.4'te anlam TERSDİ — v7.5'te kullanıcı istediği gibi düzeltildi; eski
+//  "PanelApp" anahtarı yüklenirken terslenir → proje modu değişmez)
 static std::string g_startupForm;          // "" = listedeki ilk form
-static bool g_panelApp = false;            // varsayılan: Panel: YOK
+static bool g_panelApp = true;             // varsayılan: Panel: VAR (konak pencere)
 
 std::string StartupForm() { return g_startupForm; }
 void SetStartupForm(const std::string& name) {
@@ -30,6 +33,16 @@ int StartupIndex() {
 }
 bool PanelApp() { return g_panelApp; }
 void SetPanelApp(bool on) { g_panelApp = on; }
+
+// v7.5: panel modunu oku — yeni anahtar "PanelVar" (1 = Panel: VAR / konak).
+// Eski v7.4 dosyalarındaki "PanelApp" anlamı TERSDİ (1 = form kendi penceresinde)
+// → göçte TERSLENİR ki mevcut projenin pencere modu DEĞİŞMESİN.
+// İkisi de yoksa varsayılan: Panel: VAR (konak pencere).
+static bool ReadPanelMode(const json::Value& root) {
+    if (root.Has(L"PanelVar")) return root.Get(L"PanelVar").AsNum(1) != 0;
+    if (root.Has(L"PanelApp")) return root.Get(L"PanelApp").AsNum(0) == 0;
+    return true;
+}
 
 // ---------------------------------------------------------------------------
 //  g_model ↔ aktif form senkronizasyonu (özgün M2God park/unpark mekanizması)
@@ -77,7 +90,7 @@ void Init() {
     g_active = 0;
     g_projectDir = "";
     g_startupForm = "";                     // v7.4: yeni proje → ilk form açılır
-    g_panelApp = false;                     // v7.4: yeni proje → Panel: YOK
+    g_panelApp = true;                      // v7.5: yeni proje → Panel: VAR (konak pencere)
     SyncModelFromActive();
 }
 size_t Count() { return g_forms.size(); }
@@ -173,7 +186,7 @@ bool SaveProjectTo(const std::string& path) {
     root.Set("Forms", arr);
     // v7.4: açılış formu + panel modu da tek dosyada taşınır
     SetS(root, "Startup", g_startupForm.empty() ? (g_forms.empty() ? "" : g_forms[0].name) : g_startupForm);
-    root.Set("PanelApp", g_panelApp ? 1.0 : 0.0);
+    root.Set("PanelVar", g_panelApp ? 1.0 : 0.0);   // v7.5: VAR=1 (konak)
     bool ok = WriteFileTextA(path, json::Stringify(root, true) + "\n");
     if (ok) g_modelDirty = false;   // kaydedildi → temiz (ProjectDir DOKUNULMAZ)
     return ok;
@@ -219,8 +232,7 @@ bool LoadProject(const std::string& path) {
     g_forms[g_active].parked = false;
     // v7.4: açılış formu + panel modu (eski dosyada yoksa varsayılan)
     g_startupForm = WideStrToUtf8(root.Get(L"Startup").AsStr(L""));
-    g_panelApp = root.Get(L"PanelApp").AsNum(0) != 0;
-    if (StartupIndex() != 0 && g_startupForm.empty()) g_startupForm = "";
+    g_panelApp = ReadPanelMode(root);   // v7.5: PanelVar + eski PanelApp göçü
     SyncModelFromActive();
     SetProjectDir(DirOfA(path));
     g_modelDirty = false;
@@ -239,9 +251,9 @@ bool SaveFolderProject(const std::string& dir) {
     json::Value names = json::Value::MakeArr();
     for (auto& f : g_forms) names.Push(json::Value::MakeStr(Utf8ToWideStr(f.name)));
     root.Set("Names", names);
-    // v7.4: açılış formu + "Panel: VAR" üretim modu — Forms.info'da kalıcı
+    // v7.4: açılış formu + "Panel: VAR/YOK" üretim modu — Forms.info'da kalıcı
     SetS(root, "Startup", g_startupForm.empty() ? (g_forms.empty() ? "" : g_forms[0].name) : g_startupForm);
-    root.Set("PanelApp", g_panelApp ? 1.0 : 0.0);
+    root.Set("PanelVar", g_panelApp ? 1.0 : 0.0);   // v7.5: VAR=1 (konak)
     // proje genelinde aktif renderer/backend tercihini de sakla
     if (!WriteFileTextA(infoPath, json::Stringify(root, true) + "\n")) return false;
     for (auto& f : g_forms) {
@@ -278,7 +290,7 @@ bool LoadFolderProject(const std::string& infoPath) {
     g_forms[g_active].parked = false;
     // v7.4: açılış formu + panel modu (eski klasörlerde yok → varsayılan)
     g_startupForm = WideStrToUtf8(root.Get(L"Startup").AsStr(L""));
-    g_panelApp = root.Get(L"PanelApp").AsNum(0) != 0;
+    g_panelApp = ReadPanelMode(root);   // v7.5: PanelVar + eski PanelApp göçü
     if (!g_startupForm.empty() && StartupIndex() == 0) {
         bool found = false;
         for (auto& f : g_forms) if (f.name == g_startupForm) { found = true; break; }

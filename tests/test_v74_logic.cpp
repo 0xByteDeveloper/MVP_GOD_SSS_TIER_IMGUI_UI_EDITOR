@@ -127,58 +127,68 @@ int main() {
     {
         std::string m = Slurp(JoinPathA(pd, "main.cpp"));
         CHECK(Contains(m, "IMOD::App app;"), "main.cpp IMOD kullanır");
-        CHECK(Contains(m, "app.OwnWindow = false;"), "varsayılan Panel: YOK (OwnWindow=false)");
+        CHECK(Contains(m, "app.OwnWindow = false;"), "varsayılan Panel: VAR (konak pencere, OwnWindow=false)");
         CHECK(Contains(m, "io.IniFilename = nullptr;"), "imgui.ini YOK — her açılışta tasarım boyutu");
         CHECK(Contains(m, "static void HostResizeCB(int w, int h)"), "HostResizeCB tanımlı");
         CHECK(Contains(m, "AdjustWindowRect(&appRect"), "pencere istemci alanı hesaplanır");
-        CHECK(Contains(m, "RECT appRect = { 0, 0, 1280, 800 };"), "Panel:YOK → 1280x800 konak penceresi");
+        CHECK(Contains(m, "RECT appRect = { 0, 0, 1280, 800 };"), "Panel:VAR → 1280x800 konak penceresi");
         CHECK(Contains(m, "form1.DesignW = 960;"), "form1.DesignW = 960 (tasarım)");
         CHECK(Contains(m, "form1.DesignH = 696;"), "form1.DesignH = 696");
         CHECK(Contains(m, "form1.Title = u8\"Form1\""), "form1.Title (Panel:VAR başlığı)");
-        CHECK(Contains(m, " fw=3"), "imza fw=3");
-        CHECK(Contains(m, " panel=0"), "imzada panel durumu");
+        CHECK(Contains(m, " fw=4"), "imza fw=4 (v7.5 panel düzeltmesi)");
+        CHECK(Contains(m, " panel=1"), "imzada panel durumu (VAR=1)");
         CHECK(Contains(m, " startup=Form1"), "imzada açılış formu");
         CHECK(Contains(m, "L\"IMOD \xe2\x80\x94 Uygulama\""), "pencere başlığı 'IMOD — Uygulama'");
         std::string f1 = Slurp(JoinPathA(pd, "Form1.cpp"));
         CHECK(Contains(f1, "ImGui::SetNextWindowSize(ImVec2(960, 696), ImGuiCond_FirstUseEver);"),
-              "Panel:YOK — form ImGui penceresi TASARIM boyutunda (960x696)");
+              "Panel:VAR — form ImGui penceresi TASARIM boyutunda (960x696)");
     }
 
     // ------------------------------------------------------------------
-    printf("-- C) Panel: VAR — uygulama formun KENDİ penceresinde --\n");
-    {
-        forms::SetPanelApp(true);
-        g_modelDirty = true;
-        std::string st2, er2;
-        CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #2 (Panel: VAR) ok");
-        std::string m = Slurp(JoinPathA(pd, "main.cpp"));
-        CHECK(Contains(m, "app.OwnWindow = true;"), "OwnWindow=true (kendi penceresi)");
-        CHECK(Contains(m, "RECT appRect = { 0, 0, 960, 696 };"), "pencere İSTEMCİ ALANI = 960x696 (WYSIWYG!)");
-        CHECK(Contains(m, " panel=1"), "imza panel=1");
-        CHECK(Contains(m, "if (app.OwnWindow) app.SyncHost(&form1);"), "açılışta SyncHost çağrılır");
-        std::string f1 = Slurp(JoinPathA(pd, "Form1.cpp"));
-        CHECK(Contains(f1, "ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);"),
-              "Panel:VAR — form TAM EKRAN (pencere=form)");
-        CHECK(Contains(f1, "ImGuiWindowFlags_NoTitleBar"),
-              "Panel:VAR — ImGui başlık çubuğu yok (OS başlığı var)");
-        CHECK(!Contains(f1, "ImGuiCond_FirstUseEver"),
-              "Panel:VAR — FirstUseEver küçük pencere kalıntısı yok");
-        std::string fi = Slurp(JoinPathA(pd, "Forms.info"));
-        CHECK(Contains(fi, "\"PanelApp\""), "Forms.info'da PanelApp kalıcı");
-    }
-
-    // ------------------------------------------------------------------
-    printf("-- H) Panel: YOK'a dönüş — yüzen pencere geri gelir --\n");
+    printf("-- C) Panel: YOK — çerçeve YOK: formun KENDİ çerçevesiz penceresi --\n");
     {
         forms::SetPanelApp(false);
         g_modelDirty = true;
         std::string st2, er2;
-        CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #3 (Panel: YOK) ok");
+        CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #2 (Panel: YOK) ok");
+        std::string m = Slurp(JoinPathA(pd, "main.cpp"));
+        CHECK(Contains(m, "app.OwnWindow = true;"), "OwnWindow=true (kendi penceresi)");
+        CHECK(Contains(m, "RECT appRect = { 0, 0, 960, 696 };"), "pencere İSTEMCİ ALANI = 960x696 (WYSIWYG!)");
+        CHECK(Contains(m, " panel=0"), "imza panel=0");
+        CHECK(Contains(m, "if (app.OwnWindow) app.SyncHost(&form1);"), "açılışta SyncHost çağrılır");
+        // v7.5 çerçevesiz pencere altyapısı:
+        CHECK(Contains(m, "WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX"), "çerçevesiz WS_POPUP stili");
+        CHECK(Contains(m, "WS_EX_APPWINDOW"), "görev çubuğu düğmesi (APPWINDOW)");
+        CHECK(Contains(m, "case WM_NCHITTEST:"), "WM_NCHITTEST sürükleme desteği");
+        CHECK(Contains(m, "return HTCAPTION;"), "başlık şeridi = HTCAPTION (sürükle)");
+        CHECK(Contains(m, "return HTBOTTOMRIGHT;"), "sağ-alt köşe = boyutlandırma");
+        CHECK(Contains(m, "##imod_kapat"), "çerçevesiz pencerede X (kapat) düğmesi");
+        std::string f1 = Slurp(JoinPathA(pd, "Form1.cpp"));
+        CHECK(Contains(f1, "ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);"),
+              "Panel:YOK — form TAM EKRAN (pencere=form)");
+        CHECK(!Contains(f1, "ImGuiWindowFlags_NoTitleBar"),
+              "Panel:YOK — ImGui başlık çubuğu VAR (sürükleme tutamacı)");
+        CHECK(Contains(f1, "ImGuiWindowFlags_NoMove"),
+              "Panel:YOK — ImGui içi taşıma kapalı (pencereyi OS sürükler)");
+        CHECK(!Contains(f1, "ImGuiCond_FirstUseEver"),
+              "Panel:YOK — FirstUseEver küçük pencere kalıntısı yok");
+        std::string fi = Slurp(JoinPathA(pd, "Forms.info"));
+        CHECK(Contains(fi, "\"PanelVar\""), "Forms.info'da PanelVar kalıcı");
+        CHECK(!Contains(fi, "\"PanelApp\""), "eski PanelApp anahtarı YAZILMAZ");
+    }
+
+    // ------------------------------------------------------------------
+    printf("-- H) Panel: VAR'a dönüş — konak pencere geri gelir --\n");
+    {
+        forms::SetPanelApp(true);
+        g_modelDirty = true;
+        std::string st2, er2;
+        CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #3 (Panel: VAR) ok");
         std::string m = Slurp(JoinPathA(pd, "main.cpp"));
         CHECK(Contains(m, "app.OwnWindow = false;"), "OwnWindow=false (konak panel)");
         CHECK(Contains(m, "RECT appRect = { 0, 0, 1280, 800 };"), "konak pencere 1280x800");
         std::string f1 = Slurp(JoinPathA(pd, "Form1.cpp"));
-        CHECK(Contains(f1, "ImGuiCond_FirstUseEver"), "Panel:YOK — yüzen pencere boyutu FirstUseEver");
+        CHECK(Contains(f1, "ImGuiCond_FirstUseEver"), "Panel:VAR — yüzen pencere boyutu FirstUseEver");
     }
 
     // ------------------------------------------------------------------
@@ -241,8 +251,33 @@ int main() {
         CHECK(forms::LoadFolderProject(JoinPathA(pd, "Forms.info")), "Forms.info yeniden yüklendi");
         CHECK(forms::StartupForm() == "Form2", "açılış formu Form2 HATIRLANDI");
         CHECK(forms::StartupIndex() == 1, "StartupIndex yine 1");
-        CHECK(forms::PanelApp() == false, "Panel: YOK HATIRLANDI (C'de VAR yapıldı, H'de kapatıldı)");
+        CHECK(forms::PanelApp() == true, "Panel: VAR HATIRLANDI (C'de YOK yapıldı, H'de VAR'a dönüldü)");
         CHECK(forms::Count() == 2, "iki form geri yüklendi");
+    }
+
+    // ------------------------------------------------------------------
+    printf("-- I) Göç: eski v7.4 'PanelApp' anahtarı TERSLENEREK okunur --\n");
+    {
+        std::string oldFi = JoinPathA(tmp, "EskiV74.info");
+        auto writeOld = [&](const char* panelKey) {
+            std::string js = "{\n  \"format\": \"imgod-folder\",\n  \"FormCount\": 1,\n  \"Active\": 0,\n"
+                             "  \"Names\": [ \"Form1\" ]";
+            if (panelKey) js += std::string(",\n  ") + panelKey;
+            js += "\n}\n";
+            WriteFileTextA(oldFi, js);
+        };
+        writeOld("\"PanelApp\": 1");   // v7.4'te 1 = form kendi penceresinde
+        CHECK(forms::LoadFolderProject(oldFi), "eski Forms.info (PanelApp=1) yüklendi");
+        CHECK(forms::PanelApp() == false, "PanelApp=1 (eski: kendi penceresi) → Panel: YOK geldi");
+        writeOld("\"PanelApp\": 0");   // v7.4'te 0 = konak pencere
+        CHECK(forms::LoadFolderProject(oldFi), "eski Forms.info (PanelApp=0) yüklendi");
+        CHECK(forms::PanelApp() == true, "PanelApp=0 (eski: konak) → Panel: VAR geldi");
+        writeOld(nullptr);              // hiç anahtar yok (v7.3 ve öncesi)
+        CHECK(forms::LoadFolderProject(oldFi), "eski Forms.info (anahtar yok) yüklendi");
+        CHECK(forms::PanelApp() == true, "anahtar yok → varsayılan Panel: VAR (konak)");
+        writeOld("\"PanelVar\": 0");  // v7.5 yeni anahtar — olduğu gibi okunur
+        CHECK(forms::LoadFolderProject(oldFi), "yeni Forms.info (PanelVar=0) yüklendi");
+        CHECK(forms::PanelApp() == false, "PanelVar=0 → Panel: YOK (terslenmez)");
     }
 
     printf("\n=== SONUC: %d PASS / %d FAIL ===\n", g_pass, g_fail);

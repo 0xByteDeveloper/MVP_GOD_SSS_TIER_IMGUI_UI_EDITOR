@@ -57,17 +57,17 @@ int main() {
     bool hadMsgBox = Contains(f1Before, "MessageBoxA");
     printf("  (not: eski Form1.cpp'de MessageBoxA gövdesi %s)\n", hadMsgBox ? "VAR — korunmalı" : "yok");
 
-    // v7.4: kullanıcı ayarları — Panel VAR + açılış Form1 (varsayılan)
-    forms::SetPanelApp(true);
+    // v7.5: kullanıcı ayarları — Panel YOK (form kendi çerçevesiz penceresinde)
+    forms::SetPanelApp(false);
     g_modelDirty = true;
     std::string st, er;
     CHECK(projmgr::SyncActiveProject(&st, &er), ("senkron (göç) ok — " + st).c_str());
 
     // main.cpp yenilendi mi?
     std::string m = Slurp(JoinPathA(dst, "main.cpp"));
-    CHECK(Contains(m, " fw=3"), "main.cpp fw=3'e göçtü");
+    CHECK(Contains(m, " fw=4"), "main.cpp fw=4'e göçtü");
     CHECK(Contains(m, "IMOD::App app;"), "main.cpp IMOD'lu");
-    CHECK(Contains(m, "app.OwnWindow = true;"), "Panel: VAR geldi");
+    CHECK(Contains(m, "app.OwnWindow = true;"), "Panel: YOK geldi (kendi penceresi)");
     CHECK(Contains(m, "RECT appRect = { 0, 0, 800, 464 };"), "pencere = Form1'in gerçek boyutu (800x464)");
     CHECK(Contains(m, "io.IniFilename = nullptr;"), "imgui.ini kapatıldı (WYSIWYG boyut)");
     std::string g = Slurp(JoinPathA(dst, "Global.h"));
@@ -77,7 +77,7 @@ int main() {
     CHECK(Contains(f1, "void Form1::Reset()"), "Form1.cpp'de Reset gövdesi");
     if (hadMsgBox) CHECK(Contains(f1, "MessageBoxA"), "kullanıcının MessageBoxA gövdesi KORUNDU");
     std::string fi = Slurp(JoinPathA(dst, "Forms.info"));
-    CHECK(Contains(fi, "\"PanelApp\""), "Forms.info'ya PanelApp yazıldı");
+    CHECK(Contains(fi, "\"PanelVar\""), "Forms.info'ya PanelVar yazıldı");
 
     // kullanıcının IGOD'lu kodu da derlenmeli: Form1'e eski tarz kod yaz
     {
