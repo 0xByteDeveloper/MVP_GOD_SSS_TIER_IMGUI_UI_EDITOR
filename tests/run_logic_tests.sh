@@ -20,4 +20,9 @@ if [ -f tests/test_v72_logic.cpp ]; then
     g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v72 tests/test_v72_logic.cpp $SRC $IMG
     /tmp/test_v72 | tail -40
 fi
+if [ -f tests/test_v73_logic.cpp ]; then
+    echo "== v7.3 mantık testleri (form geçişi API + fw göçü) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v73 tests/test_v73_logic.cpp $SRC $IMG
+    /tmp/test_v73 | tail -40
+fi
 echo "OK: mantık testleri tamam"

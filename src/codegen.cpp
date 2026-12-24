@@ -591,6 +591,14 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
             } else {
                 o << "void " << formName << "::" << h << "() {\n";
                 o << "    // TODO: " << c->name << " → " << ev.name << " (" << ev.desc << ") — kodunuzu yazın\n";
+                // v7.3: Click işleyicilerine form geçiş ipucu — gerçek form adlarıyla
+                if (ev.name == "Click") {
+                    std::string other;
+                    for (auto& fo : forms::All())
+                        if (fo.name != formName) { other = fo.name; break; }
+                    if (!other.empty())
+                        o << "    // Form geçişi: IGOD::g_app->GotoForm(\"" << other << "\");  // diğerlerini kapatır, " << other << "'yi açar\n";
+                }
                 o << "}\n\n";
             }
         }
@@ -1193,7 +1201,12 @@ struct Timer {
     }
 };
 // —— form temeli + uygulama kütüğü --------------------------------------------
+// v7.3: Name alanı + ada göre form arama/açma — formlar arası geçiş:
+//   IGOD::g_app->GotoForm("Form2");  → diğerlerini kapatır, Form2'yi açar
+//   IGOD::g_app->ShowForm("Form2");  → Form2'yi açar (diğerleri açık kalır)
+//   IGOD::g_app->HideForm("Form1");  → Form1'i kapatır
 struct FormBase {
+    const char* Name = "";     // form adı ("Form1") — ShowForm/GotoForm aramasında
     bool Loaded = false;
     bool Visible = false;
     std::vector<Timer*> Timers;
@@ -1218,6 +1231,21 @@ struct App {
         }
     }
     bool AnyVisible() { for (auto* f : Forms) if (f->Visible) return true; return false; }
+    // v7.3 — ada göre form erişimi (main.cpp her formu Name ile kaydeder)
+    FormBase* Find(const char* name) {
+        if (!name) return nullptr;
+        for (auto* f : Forms) if (f->Name && strcmp(f->Name, name) == 0) return f;
+        return nullptr;
+    }
+    void ShowForm(const char* name) { FormBase* f = Find(name); if (f) f->Show(); }
+    void HideForm(const char* name) { FormBase* f = Find(name); if (f) f->Hide(); }
+    // FORMLAR ARASI GEÇİŞ: diğer tüm formları kapatır, verilen formu açar
+    // (WinForms'taki this->Hide(); form2->Show(); ikilisinin tek satırlısı)
+    void GotoForm(const char* name) {
+        FormBase* f = Find(name); if (!f) return;
+        for (auto* o : Forms) if (o != f) o->Hide();
+        f->Show();
+    }
 };
 extern App* g_app;
 
@@ -1348,6 +1376,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     IGOD::App app;
     IGOD::g_app = &app;
     Form1 form1;             // başlangıç formu (listeden ilk)
+    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
     app.Register(&form1);
     form1.Show();
 
@@ -1454,6 +1483,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     IGOD::App app;
     IGOD::g_app = &app;
     Form1 form1;
+    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
     app.Register(&form1);
     form1.Show();
 
@@ -1560,6 +1590,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     IGOD::App app;
     IGOD::g_app = &app;
     Form1 form1;
+    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
     app.Register(&form1);
     form1.Show();
 
@@ -1659,6 +1690,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     IGOD::App app;
     IGOD::g_app = &app;
     Form1 form1;
+    form1.Name = "Form1";    // v7.3: GotoForm/ShowForm ada göre bulur
     app.Register(&form1);
     form1.Show();
 
@@ -2075,13 +2107,15 @@ bool EmitProject(const std::string& folder) {
                 auto& f = *forms::At(i);
                 incs += "#include \"" + f.name + ".h\"\n";
                 decls += "    " + f.name + " " + LowerFirst(f.name) + ";\n";
-                regs += "    app.Register(&" + LowerFirst(f.name) + ");\n";
+                regs += "    " + LowerFirst(f.name) + ".Name = \"" + f.name + "\";   // v7.3: GotoForm/ShowForm ada göre bulur\n"
+                        "    app.Register(&" + LowerFirst(f.name) + ");\n";
             }
             size_t p = mc.find("#include \"Form1.h\"");
             if (p != std::string::npos) mc.insert(p, incs);
             p = mc.find("    IGOD::App app;");
             if (p != std::string::npos) mc.insert(p + strlen("    IGOD::App app;"), "\n" + decls + regs +
-                "    // ikincil formları açmak için: " + LowerFirst(forms::At(1)->name) + ".Show();");
+                "    // v7.3 formlar arası geçiş (herhangi bir olay işleyiciden):\n"
+                "    //   IGOD::g_app->GotoForm(\"" + forms::At(1)->name + "\");  // diğerlerini kapatır, " + forms::At(1)->name + "'yi açar");
         }
         // imza satırı hesapla + başa göm
         std::string sig = "//== IMGOD:MAIN-SIG ";
@@ -2089,6 +2123,7 @@ bool EmitProject(const std::string& folder) {
         sig += " theme=" + std::to_string(g_settings.themeId);
         sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
         sig += " vs=" + std::to_string(g_settings.vsYear);
+        sig += " fw=2";   // v7.3 çerçeve sürümü — fw farklıysa main.cpp yenilenir (Name kayıtları gelir)
         sig += " forms=";
         for (size_t i = 0; i < forms::Count(); i++)
             sig += (i ? "," : "") + forms::At(i)->name;
@@ -2165,7 +2200,12 @@ bool EmitProject(const std::string& folder) {
     for (auto& f : forms::All()) rd += f.name + " ";
     rd += "\n";
     rd += "SENKRON: editördeki her değişiklik otomatik bu klasöre yazılır (Render blokları\n";
-    rd += "güncellenir, işleyici gövdeleriniz korunur). Çift tık = VS'de işleyiciye gider.\n";
+    rd += "güncellenir, işleyici gövdeleriniz korunur). Çift tık = VS'de işleyiciye gider.\n\n";
+    rd += "Formlar arası geçiş (v7.3) — herhangi bir olay işleyiciden:\n";
+    rd += "  IGOD::g_app->GotoForm(\"Form2\");  // diğer formları kapatır, Form2'yi açar\n";
+    rd += "  IGOD::g_app->ShowForm(\"Form2\");  // Form2'yi açar (diğerleri açık kalır)\n";
+    rd += "  IGOD::g_app->HideForm(\"Form1\");  // Form1'i kapatır\n";
+    rd += "  IGOD::FormBase* f = IGOD::g_app->Find(\"Form2\");  // forma erişim\n";
     WriteFileIfDifferent(JoinPathA(projDir, "README.md"), rd);
     return true;
 }

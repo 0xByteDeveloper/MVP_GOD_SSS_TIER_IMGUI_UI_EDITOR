@@ -74,10 +74,15 @@ src/vsint.{h,cpp}     +vswhere keşfi (2017/2019/2022) + devenv başlatma + Proj
 src/codegen.cpp       SDK-referanslı .vcxproj/.filters/.sln (v141/v142/v143) + %s güvenli metin
 src/ui_editor.cpp     Başlangıç ekranı v7 (yeni proje + Projelerim) + Proje menüsü + F7/Ctrl+Shift+N/P
 imgui/                Resmî Dear ImGui 1.91.8 (çekirdek + TÜM backend'ler — SDK kurulum kaynağı)
-tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2) + make_sdk.cpp
+tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2/v7.3) + make_sdk.cpp
+                      test_v73_logic.cpp: form geçişi API + fw göçü/koruma (38 doğrulama)
+                      test_v73_e2e.cpp / test_v73_migrate.cpp: gerçek SDK + gerçek proje
+                      ile uçtan uca üretim + MinGW derlemesi (bağımsız çalıştırılır)
 ```
 
 ## Sürüm notları
+- v7.3: formlar arası geçiş API'si (GotoForm/ShowForm/HideForm/Find + FormBase::Name),
+  main.cpp fw=2 göçü, Click işleyici ipucu, üretilen README'ye geçiş belgeleri
 - v7.2: satır düğmeleri tek tık, .sln klasör içine, eski proje göçü + tasarım yükleme,
   çalışan VS'ye bağlanma (yeni örnek açılmaz), etiket düğmesi çökmesi, oturum kaydı
 - v7.1: otomatik senkron + çift tık → işleyiciye git + gövde koruma
@@ -127,3 +132,26 @@ bağlan deyince 2 tane Visual Studio açılıyor... etiketleri kapat'a basınca
 
 Testler: **17 Wine senaryosu / 130+ doğrulama** + mantık testleri
 (v7: 53, v7.1: 47, v7.2: 41 doğrulama — Wine gerektirmez: `tests/run_logic_tests.sh`).
+
+## v7.3 — FORMLAR ARASI GEÇİŞ (GotoForm / ShowForm / HideForm)
+
+Kullanıcı sorusu: *"formlar arası geçiş nasıl yapıcam? button1'e ne yazayım?"*
+
+1. **Global.h (IGOD SDK) — ada göre form yönetimi**
+   - `FormBase::Name` ("Form1"...) — main.cpp her formu kaydederken atar.
+   - `App::Find(name)` → forma işaretçi; `ShowForm(name)` açar; `HideForm(name)`
+     kapatır; **`GotoForm(name)`** diğer TÜM formları kapatıp verilen formu açar
+     (WinForms `this->Hide(); form2->Show();` ikilisinin tek satırlısı).
+2. **main.cpp — fw=2 göçü**
+   - MAIN-SIG'e `fw=2` eklendi: eski projelerde imza tutmaz → ilk "Yaz"da
+     main.cpp bir kez yenilenir (Name kayıtları gelir); sonrası yine korunur.
+   - Form kayıtları artık `form1.Name = "Form1"; app.Register(&form1);` biçiminde.
+3. **Click işleyici taslağına ipucu**
+   - Proje 2+ formluysa yeni üretilen `buttonX_Click` taslaklarına gerçek adlarla
+     ipucu düşer: `// Form geçişi: IGOD::g_app->GotoForm("Form2");`
+   - (Kullanıcının VAR olan gövdeleri her zamanki gibi DOKUNULMAZ.)
+4. **Üretilen README'ye geçiş belgeleri** — GotoForm/ShowForm/HideForm/Find örnekleri.
+
+Kullanım (mevcut eski projede, fw göçünden önce): `Hide();
+IGOD::g_app->Forms[0]->Show();` da çalışır (ilk kayıtlı ikincil form); fw=2 göçünden
+sonra temiz API: `IGOD::g_app->GotoForm("Form2");`
