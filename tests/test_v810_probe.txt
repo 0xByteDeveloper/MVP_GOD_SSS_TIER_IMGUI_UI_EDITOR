@@ -1,0 +1,10 @@
+# v8.10 probe: Text ve Button GERCEK cizim boyutlari (merkez senaryo kurulumu)
+form 430 460
+add Text 40 50
+add Button 240 60
+set button1 Height 34
+wait 30
+objsize text1 /tmp/v810_probe.txt
+objsize button1 /tmp/v810_probe.txt
+save /tmp/v810_probe.imgod
+quit

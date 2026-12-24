@@ -1,0 +1,21 @@
+# v8.10 E2E — EŞ BOYUT ALT ÜSTE: hem SOL hem SAĞ çizgi görünsün
+# Kullanıcı: "dikeyde ise sadece sol çizgi gözüküyo — hem sol hem sağ
+# çizgi gözükecek"
+#
+# button1: 120x28 @ (60,40); button2: 120x28 @ (80,240) → 80..200 × 240..268
+# button1'i (20,160) sürükle → (80,200): sol 80=button2 solu, sağ 200=button2
+# sağı (genişlikler eşit → İKİSİ birden eşleşir); dikeyde hiçbir şey yakın
+# değil (üst/alt/merkez 40 px uzak) → yalnız X çizgileri: X:0 (80) + X:2 (200).
+form 430 460
+add Button 60 40
+add Button 80 240
+snap off
+wait 30
+draghold button1 20 160
+wait 40
+snaplines /tmp/v810_dikey.txt
+screenshot /tmp/v810_dikey.bmp
+release
+wait 25
+save /tmp/v810_dikey.imgod
+quit

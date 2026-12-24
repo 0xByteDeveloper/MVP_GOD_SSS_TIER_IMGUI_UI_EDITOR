@@ -1,0 +1,28 @@
+# v8.10 E2E — EŞ BOYUT YAN YANA: ÜST+ALT çizgilerin İKİSİ de görünür
+# Kullanıcı: "aynı boyutlardaki butonlarda tek çizgi gözüküyor — yataydaysa
+# hem üst hem alt çizgi görünecek"
+#
+# button1: 120x34 @ (40,96); button2: 120x34 @ (240,60) → 240..360 × 60..94
+# button1'i (60,-38) sürükle → (100,58):
+#   Y: yukarı sürükleme → ÜST kenar 58→60 (d=+2) YÖN kenarı kazanır → y=60
+#      (merkez +1 daha yakın ama yön kuralı üstü seçtirir — v8.9 senaryosu)
+#   X: sağa sürükleme ama sağ/sol/merkez adayların HEPSİ 140 px uzak →
+#      yapışma yok → x=100 kalır (yan yana, üst üste binme YOK)
+# Sonuç: üst 60 = button2 üstü VE alt 94 = button2 altı (eşit boyut) →
+# İKİ yatay mavi kılavuz çizgisi (Y:0 y=60, Y:2 y=94); x 100..360 arası
+# iki butonu da kapsayan uzun hatlar.
+form 430 460
+add Button 40 96
+add Button 240 60
+set button1 Height 34
+set button2 Height 34
+snap off
+wait 30
+draghold button1 60 -38
+wait 40
+snaplines /tmp/v810_esay.txt
+screenshot /tmp/v810_esay.bmp
+release
+wait 25
+save /tmp/v810_esay.imgod
+quit

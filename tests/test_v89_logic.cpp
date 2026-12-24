@@ -167,16 +167,21 @@ int main() {
         ck("tüm adaylar eşik dışı → yapışma yok", !r2.gy.active && FEQ(r2.dy, 0.0f));
     }
 
-    printf("== I) Editör kaynağı — v8.9 entegrasyonu ==\n");
+    printf("== I) Editör kaynağı — v8.9/v8.10 entegrasyonu ==\n");
     ck("canvas.cpp: sürükleme yönü hesaplanıyor (dirX/dirY)",
        HAS("src/canvas.cpp", "int dirX = 0, dirY = 0;"));
-    ck("canvas.cpp: ölü bölge ±1.5 px (d.x < -1.5f)",
-       HAS("src/canvas.cpp", "d.x < -1.5f") && HAS("src/canvas.cpp", "d.y < -1.5f"));
+    ck("snap.h v8.10: ölü bölge ±1.5 (netDX/netDY < -dead)",
+       HAS("src/snap.h", "netDX < -dead") && HAS("src/snap.h", "netDY < -dead"));
+    ck("canvas.cpp: v8.10 snap::Dirs çağrısı (ölü bölge + birincil eksen)",
+       HAS("src/canvas.cpp", "snap::Dirs("));
     ck("canvas.cpp: yön snap::Calc'e geçiyor (dirX, dirY)",
        HAS("src/canvas.cpp", "dirX, dirY);"));
     ck("canvas.cpp: v8.9 YÖN KURALI açıklaması",
        HAS("src/canvas.cpp", "Y\303\226N KURALI"));
+    ck("canvas.cpp: v8.10 snap::Collect çağrısı (çoklu kılavuz)",
+       HAS("src/canvas.cpp", "snap::Collect("));
     ck("snap.h: v8.9 sürüm notu",          HAS("src/snap.h", "v8.9"));
+    ck("snap.h: v8.10 sürüm notu",         HAS("src/snap.h", "v8.10"));
     ck("snap.h: yön kenarı baskınlığı",    HAS("src/snap.h", "Y\303\226N KENARI BASKINDIR"));
     ck("snap.h: hedef dikdörtgeni DEĞERLE (scope-güvenli)",
        HAS("src/snap.h", "DE\304\236ERLE"));
@@ -186,7 +191,7 @@ int main() {
     ck("canvas.cpp: ALT ile geçici kapatma (VS) duruyor",
        HAS("src/canvas.cpp", "!io.KeyAlt"));
     ck("canvas.cpp: snap::Calc entegrasyonu + kılavuz çizimi duruyor",
-       HAS("src/canvas.cpp", "snap::Calc(") && HAS("src/canvas.cpp", "s_snapGX.pos"));
+       HAS("src/canvas.cpp", "snap::Calc(") && HAS("src/canvas.cpp", "s_snapGXs.e[k]"));
 
     printf("\nSONUC: %d PASS, %d FAIL\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

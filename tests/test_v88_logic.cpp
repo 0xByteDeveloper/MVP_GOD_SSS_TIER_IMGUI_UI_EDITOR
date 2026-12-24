@@ -198,7 +198,7 @@ int main() {
 
     printf("== E) editör kaynağı — snapline entegrasyonu + v8.8 imzaları ==\n");
     ck("canvas.cpp: snap::Calc entegrasyonu",      HAS("src/canvas.cpp", "snap::Calc("));
-    ck("canvas.cpp: kılavuz çizgisi çizimi",       HAS("src/canvas.cpp", "s_snapGX.pos"));
+    ck("canvas.cpp: kılavuz çizgisi çizimi (v8.10 çoklu)", HAS("src/canvas.cpp", "s_snapGXs.e[k].active"));
     ck("canvas.cpp: ALT ile geçici kapatma (VS)",  HAS("src/canvas.cpp", "!io.KeyAlt"));
     ck("canvas.cpp: ızgara SONRASI hizalama kazanır", HAS("src/canvas.cpp", "hizalama kazan"));
     ck("src/snap.h mevcut (saf mantık)",           HAS("src/snap.h", "namespace snap"));

@@ -99,4 +99,10 @@ if [ -f tests/test_v89_logic.cpp ]; then
     /tmp/test_v89
     [ "${PIPESTATUS[0]}" = "0" ] || exit 1
 fi
+if [ -f tests/test_v810_logic.cpp ]; then
+    echo "== v8.10 mantık testleri (çoklu kılavuz: eş boyut üst+alt/sol+sağ + ortaya hizası) =="
+    g++ -std=c++17 -Isrc -o /tmp/test_v810 tests/test_v810_logic.cpp
+    /tmp/test_v810
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
 echo "OK: tum mantik testleri tamam"

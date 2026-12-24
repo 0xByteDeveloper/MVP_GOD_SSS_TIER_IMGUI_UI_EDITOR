@@ -32,8 +32,24 @@
 //      hedefine sızan işaretçi döngü dışında okunuyordu — tanımsız davranış
 //      riski vardı; v8.9'da kapatıldı).
 //
-//  Başlıksız/bağımlılıksız saf fonksiyon → tests/test_v88_logic.cpp ve
-//  tests/test_v89_logic.cpp birim testlerinde doğrudan kullanılır.
+//  v8.10 — ÇOKLU KILAVUZ + MERKEZ ERİŞİMİ (kullanıcı: "aynı boyutlardaki
+//    butonlarda TEK çizgi gözüküyor — yataydaysa hem ÜST hem ALT, dikeydeyse
+//    hem SOL hem SAĞ çizgi görünsün" + "otomatik eşitleme x/y'ye değil
+//    ORTAYA da olsun — label yazısı ile button yazısı aynı hatta görünsün"):
+//    * Collect(): düzeltmesi UYGULANMIŞ grubu hedeflerle tarar — eps içindeki
+//      HER eşleşen kenar/merkez çifti için AYRI kılavuz çizgisi üretir.
+//      Eş boyutlu nesnelerde üst+alt (ve sol+sağ) çizgilerin İKİSİ de çıkar.
+//    * Merkez hattı, aynı eksende İKİ kenar çizgisi de aktifse bastırılır
+//      (eş boyutta tam ortadan geçer — gürültü olur; VS davranışı).
+//    * Dirs(): ölü bölge (±1.5 px) + BİRİNCİL EKSEN kuralı — sürükleme
+//      BASKIN eksende yönlü kalır, zayıf eksen "hareketsiz" sayılır.
+//      Böylece yatay sürükleme sırasındaki küçük dikey kayma, alt/üst kenar
+//      dikdatörlüğünü ele geçirmez → MERKEZ Y hizası (label yazısı ↔ button
+//      yazısı) devreye GİREBİLİR. Saf dikey sürüklemede yön kuralı aynen sürer.
+//
+//  Başlıksız/bağımlılıksız saf fonksiyon → tests/test_v88_logic.cpp,
+//  tests/test_v89_logic.cpp ve tests/test_v810_logic.cpp birim testlerinde
+//  doğrudan kullanılır.
 // ============================================================================
 #pragma once
 
@@ -184,6 +200,110 @@ inline Result Calc(const Rect& g, const Rect* tg, int n, float formW, float form
     if (wx.ok) { res.dx = wx.d; detail::ExtendGuide(res.gx, wx.line, g, wx, tg, n, true,  formH); }
     if (wy.ok) { res.dy = wy.d; detail::ExtendGuide(res.gy, wy.line, g, wy, tg, n, false, formW); }
     return res;
+}
+
+// ----------------------------------------------------------------------------
+// v8.10 — EKSEN BAŞINA KILAVUZ TAKIMI
+//   e[0] = min kenar (sol/üst), e[1] = merkez, e[2] = max kenar (sağ/alt)
+// ----------------------------------------------------------------------------
+struct GuideSet { Guide e[3]; };
+
+// v8.10 — sürükleme yönü: ölü bölge + BİRİNCİL EKSEN kuralı.
+//   netDX/netDY: sürükleme BAŞINDAN ŞU ANA net fare deltası (eksen başına).
+//   dead  : ölü bölge (px) — daha küçük net hareket "yön YOK" sayılır.
+//   ratio : baskınlık çarpanı — iki eksen de hareketliyse |güçlü| >=
+//           ratio*|zayıf| ise ZAYIF eksenin yönü sıfırlanır (yön dikdatörlüğü
+//           yalnız sürüklemede kasıtlı olan BASKİN eksende geçerli).
+//   Sonuç: -1 = sol/yukarı, +1 = sağ/aşağı, 0 = belirsiz (saf v8.8 kuralı).
+//   Kullanıcı senaryosu: label'i butonun YANINA yatay sürüklerken elle
+//   gelen 3-4 px'lik dikey kayma ALT/ÜST kenarı dayatmasın → merkez Y
+//   hizası (metin ↔ metin) devreye girebilsin.
+inline void Dirs(float netDX, float netDY, int* outDX, int* outDY,
+                 float dead = 1.5f, float ratio = 2.0f) {
+    int dx = 0, dy = 0;
+    if      (netDX < -dead) dx = -1;
+    else if (netDX >  dead) dx = +1;
+    if      (netDY < -dead) dy = -1;
+    else if (netDY >  dead) dy = +1;
+    if (dx != 0 && dy != 0) {                    // iki eksen de hareketli
+        float ax = detail::AbsF(netDX), ay = detail::AbsF(netDY);
+        if      (ax >= ay * ratio) dy = 0;       // yatay sürükleme → Y serbest
+        else if (ay >= ax * ratio) dx = 0;       // dikey sürükleme → X serbest
+    }
+    if (outDX) *outDX = dx;
+    if (outDY) *outDY = dy;
+}
+
+// v8.10 — UYGULANMIŞ hizalamanın TÜM kılavuz çizgilerini topla.
+//   g       : düzeltmesi UYGULANMIŞ (tamsayı) grup dikdörtgeni
+//   tg/n    : hedef dikdörtgenler (form-göreli)
+//   formW/H : form boyutu (0 → form hedefi yok)
+//   eps     : eşleşme payı (0.75 px — tamsayı yuvarlamayı tolere eder)
+//   outGx   : dikey çizgiler (x hizalı): sol / merkez / sağ
+//   outGy   : yatay çizgiler (y hizalı): üst / merkez / alt
+//   Çizgi konumu GRUBUN hizalanmış kenarıdır; uzanım = grup ∪ aynı hattı
+//   paylaşan TÜM hedefler; form kenarına/merkezine eşleşme form boyunca uzar.
+//   Merkez hattı, aynı eksende İKİ kenar çizgisi de varsa bastırılır
+//   (eş boyut: üst+alt zaten çizili — ortadaki hat gürültü olur).
+inline void Collect(const Rect& g, const Rect* tg, int n, float formW, float formH,
+                    float eps, GuideSet& outGx, GuideSet& outGy) {
+    outGx = GuideSet{}; outGy = GuideSet{};
+    const float gCx = (g.l + g.r) * 0.5f, gCy = (g.t + g.b) * 0.5f;
+    const float geX[3] = { g.l, gCx, g.r };      // grup kenar/merkez X'leri
+    const float geY[3] = { g.t, gCy, g.b };      // grup kenar/merkez Y'leri
+    for (int kind = 0; kind < 3; ++kind) {
+        // ---- X ekseni: dikey çizgi x=geX[kind]; uzanım dikeyde (t..b) ----
+        {
+            float lo = g.t, hi = g.b; bool any = false, formHit = false;
+            if (formW > 0 && formH > 0) {
+                const float fe[3] = { 0.0f, formW * 0.5f, formW };
+                if (detail::AbsF(fe[kind] - geX[kind]) <= eps) { any = true; formHit = true; }
+            }
+            for (int i = 0; i < n; ++i) {
+                const float te = kind == 0 ? tg[i].l : (kind == 2 ? tg[i].r
+                                  : (tg[i].l + tg[i].r) * 0.5f);
+                if (detail::AbsF(te - geX[kind]) <= eps) {
+                    any = true;
+                    if (tg[i].t < lo) lo = tg[i].t;
+                    if (tg[i].b > hi) hi = tg[i].b;
+                }
+            }
+            if (any) {
+                if (formHit && formH > 0) { if (0 < lo) lo = 0; if (formH > hi) hi = formH; }
+                outGx.e[kind].active = true;
+                outGx.e[kind].pos    = geX[kind];
+                outGx.e[kind].from   = lo;
+                outGx.e[kind].to     = hi;
+            }
+        }
+        // ---- Y ekseni: yatay çizgi y=geY[kind]; uzanım yatayda (l..r) ----
+        {
+            float lo = g.l, hi = g.r; bool any = false, formHit = false;
+            if (formW > 0 && formH > 0) {
+                const float fe[3] = { 0.0f, formH * 0.5f, formH };
+                if (detail::AbsF(fe[kind] - geY[kind]) <= eps) { any = true; formHit = true; }
+            }
+            for (int i = 0; i < n; ++i) {
+                const float te = kind == 0 ? tg[i].t : (kind == 2 ? tg[i].b
+                                  : (tg[i].t + tg[i].b) * 0.5f);
+                if (detail::AbsF(te - geY[kind]) <= eps) {
+                    any = true;
+                    if (tg[i].l < lo) lo = tg[i].l;
+                    if (tg[i].r > hi) hi = tg[i].r;
+                }
+            }
+            if (any) {
+                if (formHit && formW > 0) { if (0 < lo) lo = 0; if (formW > hi) hi = formW; }
+                outGy.e[kind].active = true;
+                outGy.e[kind].pos    = geY[kind];
+                outGy.e[kind].from   = lo;
+                outGy.e[kind].to     = hi;
+            }
+        }
+    }
+    // eş boyut baskısı: iki kenar hattı da çiziliyken merkez hattı gürültüdür
+    if (outGx.e[0].active && outGx.e[2].active) outGx.e[1].active = false;
+    if (outGy.e[0].active && outGy.e[2].active) outGy.e[1].active = false;
 }
 
 } // namespace snap

@@ -1,0 +1,26 @@
+# v8.10 E2E — ORTAYA (merkez) HİZASI: label yazısı ↔ button yazısı aynı hatta
+# Kullanıcı: "otomatik eşitleme x y'ye değil ortaya da olacak — label ve
+# buttonu yan yana koyacağım; label yazısı ile button yazısı aynı hatta
+# görünsün; yakınlarına sürüklediğimde devreye girsin."
+#
+# text1 ("Etiket", 47x15 çizilir) @ (40,50) → merkez y = 50+7.5 = 57.5
+# button1: 120x34 @ (240,60) → 60..94, merkez y=77
+# text1'i (100,20) YATAY sürükle → (140,70): merkez 77.5; üst 70 vs 60 → 10
+# DIŞ, alt 85 vs 94 → 9 DIŞ, merkez 77.5 vs 77 → 0.5 İÇ (TEK aday) → dy=-0.5
+# → y=69 → merkez 76.5 ≈ 77 (yarım piksel — tek pikselin yarısı, görünmez).
+# Yatay BASKIN sürükleme (100 >> 20) → dikey kayma kenar dayatmaz; merkez
+# hattı (TURUNCU) kazanır → label metni ile button metni AYNI HATTA.
+form 430 460
+add Text 40 50
+add Button 240 60
+set button1 Height 34
+snap off
+wait 30
+draghold text1 100 20
+wait 40
+snaplines /tmp/v810_merkez.txt
+screenshot /tmp/v810_merkez.bmp
+release
+wait 25
+save /tmp/v810_merkez.imgod
+quit

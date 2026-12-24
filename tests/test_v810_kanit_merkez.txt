@@ -1,0 +1,9 @@
+# v8.10 kanıt — ortaya hizası: tuş BASILI, TURUNCU merkez hattı ekranda kalır
+form 430 460
+add Text 40 50
+add Button 240 60
+set button1 Height 34
+snap off
+wait 30
+draghold text1 100 20
+wait 400

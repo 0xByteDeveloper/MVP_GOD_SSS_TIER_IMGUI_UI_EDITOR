@@ -10,6 +10,7 @@
 #include "imgod.h"
 #include "model.h"
 #include "imgui.h"
+#include "snap.h"      // v8.10: GetSnapGuides kancası (kılavuz çizgi takimleri)
 
 namespace canvas {
 
@@ -49,5 +50,10 @@ bool ObjRectOf(const std::string& name, float* x, float* y, float* w, float* h);
 // z-sırası testlerinde (Derleme Merkezi formun üstünde mi?) ImGui::FindWindowByName
 // ile aranan isim — canvas içi başlık hesabıyla birebir aynı kalır.
 const char* FormWindowTitle();
+
+// v8.10 — o anki hizalama kılavuzları (sürükleme sırasında dolu; selftest
+// "snaplines" komutu için). Eksen başına 3'e kadar: e[0]=sol/üst kenar,
+// e[1]=merkez, e[2]=sağ/alt kenar.
+void GetSnapGuides(snap::GuideSet* gx, snap::GuideSet* gy);
 
 } // namespace canvas

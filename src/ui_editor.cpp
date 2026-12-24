@@ -1691,6 +1691,24 @@ static void SelftestStep() {
                 s_status = "release";
             }
         }
+        else if (cmd == "snaplines") {
+            // v8.10: snaplines [dosya] — o anki (draghold sırasındaki) kılavuz
+            // çizgi kumesini yazar: eksen,tur,konum,uzanim. tur: 0=sol/ust kenar,
+            // 1=merkez, 2=sag/alt kenar. E2E kanıtı: eş boyutlu nesnede İKİ kenar
+            // çizgisi (üst+alt / sol+sağ) VE merkez (ortaya) hattı görünür.
+            std::string p; std::getline(iss, p); p = TrimA(p);
+            snap::GuideSet gx, gy;
+            canvas::GetSnapGuides(&gx, &gy);
+            std::string out; int cnt = 0;
+            char b[160];
+            for (int k = 0; k < 3; ++k) {
+                if (gx.e[k].active) { snprintf(b, sizeof b, "X,%d,%.1f,%.1f,%.1f\n", k, gx.e[k].pos, gx.e[k].from, gx.e[k].to); out += b; cnt++; }
+                if (gy.e[k].active) { snprintf(b, sizeof b, "Y,%d,%.1f,%.1f,%.1f\n", k, gy.e[k].pos, gy.e[k].from, gy.e[k].to); out += b; cnt++; }
+            }
+            if (out.empty()) out = "NONE\n";
+            s_status = "SNAPLINES " + std::to_string(cnt);
+            if (!p.empty()) WriteFileTextA(p, out);
+        }
         else if (cmd == "dragsnap") {
             // v8.8: dragsnap <isim> <dx> <dy> <bmp> — nesne GÖVDESİNDEN sürükle;
             // hedef noktaya varınca (tuş HÂLÂ BASILI) ekran görüntüsü al (kılavuz

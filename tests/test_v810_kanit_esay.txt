@@ -1,0 +1,10 @@
+# v8.10 kanıt — eş boyut yan yana: tuş BASILI tutulur, ÜST+ALT çizgiler ekranda kalır
+form 430 460
+add Button 40 96
+add Button 240 60
+set button1 Height 34
+set button2 Height 34
+snap off
+wait 30
+draghold button1 60 -38
+wait 400

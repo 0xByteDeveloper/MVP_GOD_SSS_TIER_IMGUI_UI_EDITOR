@@ -1,4 +1,4 @@
-# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.9)
+# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.10)
 
 M2GodWin32 Faz 2.30 evreninin **saf Dear ImGui** dönüşümü: WYSIWYG form tasarımcısı +
 kod üreticisi + **Proje Yöneticisi**. Editör tamamen ImGui ile çizilir; ürettiği projeler
@@ -93,6 +93,29 @@ tests/                17 Wine senaryosu + mantık testleri (v7..v8.4) + make_sdk
 ```
 
 ## Sürüm notları
+- v8.10: **ÇOKLU KILAVUZ + ORTAYA (MERKEZ) HİZASI** (kullanıcı: "aynı boyutlardaki
+  butonlarda tek çizgi gözüküyor — yataydaysa hem ÜST hem ALT, dikeydeyse hem
+  SOL hem SAĞ çizgi görünsün" + "otomatik eşitleme x/y'ye değil ORTAYA da
+  olsun — label yazısı ile button yazısı aynı hatta görünsün").
+  **1) ÇOKLU KILAVUZ (src/snap.h `Collect`):** hizalama düzeltmesi UYGULANDIKTAN
+  sonra eşleşen HER kenar/merkez çifti için AYRI kılavuz çizgisi üretilir.
+  Eş boyutlu iki nesne hizalanınca ÜST+ALT (yan yanaysa) VE SOL+SAĞ (alt
+  üstteyse) çizgilerin İKİSİ birden çizilir (v8.8/v8.9'da tek kazanan kenarın
+  çizgisi görünüyordu). Merkez hattı, aynı eksende İKİ kenar çizgisi de
+  aktifse bastırılır (eş boyutta tam ortadan geçer — gürültü olur; VS davranışı).
+  **2) ORTAYA HİZASI (src/snap.h `Dirs`):** sürükleme yönü ölü bölge (±1.5 px) +
+  BİRİNCİL EKSEN kuralıyla hesaplanır: BASKIN eksen yönlü kalır, zayıf eksen
+  "hareketsiz" sayılır. Label'i butonun yanına YATAY sürüklerken elle gelen
+  küçük dikey kayma artık alt/üst kenarı dayatmaz → merkez-merkez (ORTAYA)
+  hizası kazanır: label yazısı ile button yazısı AYNI HATTA görünür ve bu
+  merkez hattı TURUNCU çizgiyle gösterilir (kenar hatları MAVİ kalır).
+  Saf dikey sürüklemede v8.9 yön kuralı (yukarı→üst, aşağı→alt) AYNEN sürer.
+  **Doğrulama:** mantık testleri 691 PASS / 0 FAIL (yenisi: v8.10 = 50 test —
+  Dirs baskınlık/eşitlik, eş boyut üst+alt/sol+sağ, merkez tek çizgi, karışık
+  kenar+merkez, form kenarı, v8.9 regresyonu, kaynak işaretleri); Wine e2e
+  11 PASS / 0 FAIL (eş boyut yan yana İKİ yatay çizgi — üst üste binmeden,
+  alt üste İKİ dikey çizgi, label↔button merkez hattı tek turuncu, v8.9 yön
+  eşitliği 60/66 sürüyor) + x11snap piksel/VLM görsel kanıtı.
 - v8.9: **SNAPLINE YÖN KURALI — üst/alt eşitsizlik düzeltmesi** (kullanıcı: "bazı
   objeler alt kenara, bazı objeler üst kenarına göre hizalıyor; bu eşit olmalı —
   yukarı sürüklersem yukarı kenar, aşağı sürüklüyorsam aşağı kenar gibi").

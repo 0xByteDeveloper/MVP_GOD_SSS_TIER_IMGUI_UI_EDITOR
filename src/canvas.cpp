@@ -59,7 +59,10 @@ static bool s_formDrag = false;            // form tutamacı sürükleme
 static int  s_formHandle = -1;
 // v8.8 — HİZALAMA KILAVUZLARI (snaplines): grup sürüklemesi sırasında
 // hesaplanır (form-göreli koordinat), seçim vurgularıyla AYNI karede çizilir.
-static snap::Guide s_snapGX, s_snapGY;      // dikey (x hizalı) / yatay (y hizalı)
+// v8.10 — eksen başına ÜÇ kılavuza kadar (kenar/merkez/kenar): eş boyutlu
+// nesnede üst+alt (sol+sağ) çizgilerin İKİSİ de görünür; merkez hattı ayrı
+// renktedir (label↔button metin aynı hattı).
+static snap::GuideSet s_snapGXs, s_snapGYs;   // dikey (x hizalı) / yatay (y hizalı)
 
 // ---------------------------------------------------------------------------
 //  v7.9 — ALT-TAB IŞINLANMA DÜZELTMESİ
@@ -83,7 +86,7 @@ void CancelDrag() {
     s_band = false;
     s_dragRoots.clear();
     s_dragOrig.clear();
-    s_snapGX.active = s_snapGY.active = false;   // v8.8: kılavuzları da söndür
+    s_snapGXs = snap::GuideSet{}; s_snapGYs = snap::GuideSet{};   // v8.10: kılavuzları da söndür
 }
 
 // bu karede taranabilir yüzeyler (GERÇEK çizim konumları)
@@ -1292,7 +1295,7 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     // aşağı sürüklersem alt kenar olsun" dedi: sürükleme YÖNÜ, hizalanacak
     // kenarı YÖNETİR (yön kenarı eşiği içindeyse kesin kazanır; değilse v8.8
     // "en yakın" düşüşü). Tek yönlü sürüklemede kenar seçimi asla zıplamaz.
-    s_snapGX.active = false;  s_snapGY.active = false;
+    s_snapGXs = snap::GuideSet{};  s_snapGYs = snap::GuideSet{};
     if (s_dragBody && mpOk && ImGui::IsMouseDown(0)) {
         ImVec2 d(mp.x - s_dragStart.x, mp.y - s_dragStart.y);
         for (auto& kv : s_dragOrig) {
@@ -1304,9 +1307,11 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         g_modelDirty = true;
         // ---- v8.8 snapline hizalaması (ızgara yumuşatmasından SONRA → hizalama kazanır) ----
         // v8.9 YÖN KURALI: sürükleme yönü = başlangıçtan ŞU ANA net fare
-        // deltası (d) — eksen başına ±1.5 px ölü bölge (dir=0 → saf v8.8).
-        // snap::Calc içinde: yön kenarı (yukarı→üst, aşağı→alt, sola→sol,
-        // sağa→sağ) eşiği içindeyse KESİN kazanır; yoksa en yakın aday.
+        // deltası (d) — snap::Calc içinde: yön kenarı (yukarı→üst, aşağı→alt,
+        // sola→sol, sağa→sağ) eşiği içindeyse KESİN kazanır; yoksa en yakın aday.
+        // v8.10 BİRİNCİL EKSEN: snap::Dirs — ölü bölge (±1.5 px) + baskınlık
+        // çarpanı; yatay sürüklemedeki küçük dikey kayma kenar dayatmaz →
+        // merkez Y hizası (label yazısı ↔ button yazısı) devreye girebilir.
         if (!io.KeyAlt && !s_dragOrig.empty()) {
             // sürüklenen kökler VE onların çocukları hedef olamaz (bizimle hareket ederler)
             auto draggedOrChild = [&](Ctrl* c) {
@@ -1335,24 +1340,26 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
                 tg.push_back(snap::Rect{ emin.x - s_formPos.x, emin.y - s_formPos.y,
                                          emax.x - s_formPos.x, emax.y - s_formPos.y });
             }
-            // v8.9: sürükleme yönü (net delta; ölü bölge ±1.5 px) — yön kenarı
-            // baskın: yukarı sürükleme → ÜST kenar, aşağı → ALT, sola → SOL,
-            // sağa → SAĞ hizalar (kullanıcının "eşitlik" talebi)
+            // v8.9/v8.10: sürükleme yönü — yukarı→ÜST, aşağı→ALT, sola→SOL,
+            // sağa→SAĞ hizalar (kullanıcının "eşitlik" talebi); zayıf eksen
+            // (ör. yatay sürüklemedeki dikey kayma) YÖNSÜZ sayılır → merkez
+            // hizası da kazanabilir.
             int dirX = 0, dirY = 0;
-            if      (d.x < -1.5f) dirX = -1;
-            else if (d.x >  1.5f) dirX = +1;
-            if      (d.y < -1.5f) dirY = -1;
-            else if (d.y >  1.5f) dirY = +1;
+            snap::Dirs(d.x, d.y, &dirX, &dirY);
             snap::Result sr = snap::Calc(g, tg.data(), (int)tg.size(),
                                           (float)m.formW, (float)m.formH, 6.0f,
                                           dirX, dirY);
-            if (sr.dx != 0.0f || sr.dy != 0.0f) {
-                int ix = (int)(sr.dx < 0 ? sr.dx - 0.5f : sr.dx + 0.5f);   // yuvarla
-                int iy = (int)(sr.dy < 0 ? sr.dy - 0.5f : sr.dy + 0.5f);
-                for (auto& kv : s_dragOrig) { kv.first->x += ix; kv.first->y += iy; }
-            }
-            s_snapGX = sr.gx;   // kılavuzlar form-göreli — çizimde +s_formPos
-            s_snapGY = sr.gy;
+            int ix = (int)(sr.dx < 0 ? sr.dx - 0.5f : sr.dx + 0.5f);   // yuvarla
+            int iy = (int)(sr.dy < 0 ? sr.dy - 0.5f : sr.dy + 0.5f);
+            for (auto& kv : s_dragOrig) { kv.first->x += ix; kv.first->y += iy; }
+            // v8.10: UYGULANMIŞ hizalamanın TÜM kılavuzlarını topla — eş boyutlu
+            // nesnede üst+alt (sol+sağ) çizgilerin İKİSİ de görünür (kullanıcı
+            // talebi); merkez hattı (label↔button metin) kendine has renkte.
+            snap::Rect gs{ g.l + (float)ix, g.t + (float)iy,
+                           g.r + (float)ix, g.b + (float)iy };
+            snap::Collect(gs, tg.data(), (int)tg.size(),
+                          (float)m.formW, (float)m.formH, 0.75f,
+                          s_snapGXs, s_snapGYs);
         }
     }
 
@@ -1389,16 +1396,23 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     if (m.formSelected)
         DrawSelFrame(fg, s_formPos, ImVec2(s_formPos.x + s_formSize.x, s_formPos.y + s_formSize.y), true, true, FORM_HANDLE_MASK);
 
-    // v8.8 — HİZALAMA KILAVUZ ÇİZGİLERİ (VS snapline görünümü: canlı mavi çizgi;
-    // dikey = x hizalı, yatay = y hizalı; sürükleme sürdükçe her kare tazelenir)
-    if (s_snapGX.active)
-        fg->AddLine(ImVec2(s_formPos.x + s_snapGX.pos, s_formPos.y + s_snapGX.from),
-                    ImVec2(s_formPos.x + s_snapGX.pos, s_formPos.y + s_snapGX.to),
-                    IM_COL32(60, 180, 255, 235), 1.5f);
-    if (s_snapGY.active)
-        fg->AddLine(ImVec2(s_formPos.x + s_snapGY.from, s_formPos.y + s_snapGY.pos),
-                    ImVec2(s_formPos.x + s_snapGY.to,  s_formPos.y + s_snapGY.pos),
-                    IM_COL32(60, 180, 255, 235), 1.5f);
+    // v8.8/v8.10 — HİZALAMA KILAVUZ ÇİZGİLERİ (VS snapline görünümü: canlı çizgi;
+    // dikey = x hizalı, yatay = y hizalı; sürükleme sürdükçe her kare tazelenir).
+    // Eş boyutlu nesnelerde üst+alt (sol+sağ) çizgilerin İKİSİ de çizilir; merkez
+    // (ortaya) hizası TURUNCU — kenar hizaları MAVİ (VS davranışı + kullanıcı
+    // talebi: "hem üst hem alt / hem sol hem sağ çizgi görünsün").
+    for (int k = 0; k < 3; ++k) {
+        ImU32 gcol = (k == 1) ? IM_COL32(255, 170, 60, 235)   // merkez hattı
+                              : IM_COL32(60, 180, 255, 235); // kenar hatları
+        if (s_snapGXs.e[k].active)
+            fg->AddLine(ImVec2(s_formPos.x + s_snapGXs.e[k].pos, s_formPos.y + s_snapGXs.e[k].from),
+                        ImVec2(s_formPos.x + s_snapGXs.e[k].pos, s_formPos.y + s_snapGXs.e[k].to),
+                        gcol, 1.5f);
+        if (s_snapGYs.e[k].active)
+            fg->AddLine(ImVec2(s_formPos.x + s_snapGYs.e[k].from, s_formPos.y + s_snapGYs.e[k].pos),
+                        ImVec2(s_formPos.x + s_snapGYs.e[k].to,  s_formPos.y + s_snapGYs.e[k].pos),
+                        gcol, 1.5f);
+    }
 
     // ================= 6) yerleştirme modu göstergesi ========================
     if (!g_armTool.empty()) {
@@ -1532,5 +1546,12 @@ bool ObjRectOf(const std::string& name, float* x, float* y, float* w, float* h) 
 // yüzeyde kapalıysa bile son bilinen ad kalır (pencere o an yoktur, test
 // "bulunamadı" raporlar ve bu doğru davranıştır).
 const char* FormWindowTitle() { return s_formTitle.c_str(); }
+
+// v8.10 — o anki kılavuz çizgi takimleri (draghold sırasında selftest
+// "snaplines" komutu okur; eş boyut → üst+alt İKİ çizgi kanıtı)
+void GetSnapGuides(snap::GuideSet* gx, snap::GuideSet* gy) {
+    if (gx) *gx = s_snapGXs;
+    if (gy) *gy = s_snapGYs;
+}
 
 } // namespace canvas
