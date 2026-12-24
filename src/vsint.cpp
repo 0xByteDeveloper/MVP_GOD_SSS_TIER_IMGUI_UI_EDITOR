@@ -2,6 +2,7 @@
 #include "vsint.h"
 #include "imgod.h"
 #include <set>
+#include <cstdlib>      // v7.2: getenv — USERPROFILE kökleri
 
 #ifdef _WIN32
 #include <windows.h>
@@ -126,11 +127,21 @@ std::vector<std::string> FindSlnsUnder(const std::string& dir, int depth) {
 
 std::string FindSlnOnDisk(const std::string& solutionName) {
     // bilinen kökler — Windows kullanıcı klasörleri
-    const char* roots[] = {
+    // v7.2: %USERPROFILE%\Documents / Desktop / Downloads EKLENDİ (kullanıcının
+    // projeleri orada üretiliyor — eskiden yalnız Public\Documents/source/repos
+    // taranıyordu ve "çözüm yolu bulunamadı" dosya diyaloğuna düşüyordu)
+    std::vector<std::string> roots;
+    if (const char* up = getenv("USERPROFILE")) {
+        roots.push_back(JoinPathA(up, "Documents"));
+        roots.push_back(JoinPathA(up, "Desktop"));
+        roots.push_back(JoinPathA(up, "Downloads"));
+    }
+    const char* fixedRoots[] = {
         "C:\\Users\\Public\\Documents", "C:\\source", "C:\\src", "C:\\repos",
         "D:\\source", "D:\\repos",
     };
-    for (const char* r : roots) {
+    for (const char* r : fixedRoots) roots.push_back(r);
+    for (auto& r : roots) {
         if (!FileExistsA(r)) continue;
         auto slns = FindSlnsUnder(r, 3);
         for (auto& s : slns) {
@@ -139,6 +150,37 @@ std::string FindSlnOnDisk(const std::string& solutionName) {
         }
     }
     return "";
+}
+
+// v7.2 — .sln içinden proje (.vcxproj) listesi çıkar (Faz 2.30
+// EnumerateProjectsOfSolution): "Project(\"{GUID}\") = \"Ad\", \"yol.vcxproj\", \"{GUID}\""
+// satırları ayrıştırılır; göreli yollar sln klasöründen çözülür; diskte olmayanlar atılır.
+std::vector<std::string> ProjectsOfSolution(const std::string& slnPath) {
+    std::vector<std::string> out;
+    std::string txt;
+    if (!ReadFileTextA(slnPath, txt)) return out;
+    std::string dir = DirOfA(slnPath);
+    size_t p = 0;
+    while ((p = txt.find("Project(\"", p)) != std::string::npos) {
+        size_t e = txt.find('\n', p);
+        if (e == std::string::npos) e = txt.size();
+        std::string line = txt.substr(p, e - p);
+        p = e + 1;
+        // biçim: Project("{guid}") = "Ad", "Rel\Path.vcxproj", "{guid}"
+        size_t cq = line.find("\", \"");          // Ad ile yol arasındaki ayraç
+        if (cq == std::string::npos) continue;
+        size_t pathBeg = cq + 4;
+        size_t pathEnd = line.find("\"", pathBeg);
+        if (pathEnd == std::string::npos) continue;
+        std::string rel = line.substr(pathBeg, pathEnd - pathBeg);
+        if (rel.size() < 8 || rel.rfind(".vcxproj") != rel.size() - 8) continue;
+        // göreli yolu sln klasörüne göre çöz — Windows ayracını taşınabilir yapa
+        // (\\ → / : hem Windows fopen/stat hem Linux testleri kabul eder)
+        for (auto& c : rel) if (c == '\\') c = '/';
+        std::string full = rel.size() > 2 && rel[1] == ':' ? rel : JoinPathA(dir, rel);
+        if (FileExistsA(full)) out.push_back(full);
+    }
+    return out;
 }
 
 bool Connect(const std::string& solutionPath, const std::string& projectDir) {

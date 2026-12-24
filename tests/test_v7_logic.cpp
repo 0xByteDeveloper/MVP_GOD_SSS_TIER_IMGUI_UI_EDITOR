@@ -117,9 +117,13 @@ int main() {
         CHECK(ok, ("CreateProject(VS2019) ok" + (ok ? "" : " err=" + err)).c_str());
         std::string pd = JoinPathA(projFolder, "DenemeV7");
         std::string vcx = Slurp(JoinPathA(pd, "DenemeV7.vcxproj"));
-        CHECK(Exists(JoinPathA(projFolder, "DenemeV7.sln")), ".sln uretildi");
-        CHECK(Contains(Slurp(JoinPathA(projFolder, "DenemeV7.sln")), "# Visual Studio Version 16"),
+        // v7.2: .sln proje klasörünün İÇİNDE (kullanıcı: "sln imgui demo nun içinde olmalı")
+        CHECK(Exists(JoinPathA(pd, "DenemeV7.sln")), ".sln uretildi (klasor icinde)");
+        CHECK(!Exists(JoinPathA(projFolder, "DenemeV7.sln")), "klasor disinda .sln YOK (v7.2)");
+        CHECK(Contains(Slurp(JoinPathA(pd, "DenemeV7.sln")), "# Visual Studio Version 16"),
               "sln basligi VS2019 (Version 16)");
+        CHECK(Contains(Slurp(JoinPathA(pd, "DenemeV7.sln")), "\"DenemeV7.vcxproj\""),
+              "sln: vcxproj referansi ayni klasorden (v7.2)");
         CHECK(Contains(vcx, "$(ImGuiSdkRoot)"), "vcxproj: ImGuiSdkRoot makrosu var");
         CHECK(Contains(vcx, "$(ImGuiSdkRoot)\\include;$(ImGuiSdkRoot)\\include\\backends"),
               "vcxproj: include dizinleri = SDK include + backends");
@@ -163,8 +167,8 @@ int main() {
         CHECK(projmgr::CreateProject(p, &err), "CreateProject(VS2022)");
         std::string vcx = Slurp(JoinPathA(projFolder, "IkinciProje/IkinciProje.vcxproj"));
         CHECK(Contains(vcx, "<PlatformToolset>v143</PlatformToolset>"), "vcxproj: v143 (VS2022)");
-        CHECK(Contains(Slurp(JoinPathA(projFolder, "IkinciProje.sln")), "# Visual Studio Version 17"),
-              "sln basligi VS2022 (Version 17)");
+        CHECK(Contains(Slurp(JoinPathA(projFolder, "IkinciProje/IkinciProje.sln")), "# Visual Studio Version 17"),
+              "sln basligi VS2022 (Version 17 — klasor icinde)");
         CHECK(Contains(vcx, "imgui_impl_opengl3.cpp"), "vcxproj: opengl3 backend secildi");
         CHECK(projmgr::Count() == 2, "gecmiste 2 kayit");
     }

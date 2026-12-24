@@ -32,7 +32,8 @@ void OnFormDoubleClick();
 void GotoEventHandler(const std::string& objName, const std::string& evName, bool isForm);
 
 // native dosya diyalogları
-std::string OpenDlg(const char* title, const char* filter);
+// v7.2: initialDir — diyalogun açılacağı klasör (boş = Windows kararı)
+std::string OpenDlg(const char* title, const char* filter, const std::string& initialDir = std::string());
 std::string SaveDlg(const char* title, const char* filter, const char* defExt);
 
 // editör küreselleri

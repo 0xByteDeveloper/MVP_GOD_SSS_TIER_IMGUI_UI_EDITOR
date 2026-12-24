@@ -5,6 +5,7 @@
 // ============================================================================
 #include "codegen.h"
 #include <cstring>
+#include <cstdio>      // v7.2: remove() — eski klasör-dışı .sln göçü
 #include "objstyle.h"
 #include "forms.h"
 #include "theme.h"
@@ -1734,7 +1735,7 @@ std::string EmitSln(const std::string& pn) {
     std::ostringstream o;
     o << "Microsoft Visual Studio Solution File, Format Version 12.00\n";
     o << "# Visual Studio Version " << vsv << "\nVisualStudioVersion = " << vsv << ".0.30330.148\n";
-    o << "Project(\"{" << guid << "}\") = \"" << pn << "\", \"" << pn << "\\" << pn << ".vcxproj\", \"{A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D}\"\nEndProject\n";
+    o << "Project(\"{" << guid << "}\") = \"" << pn << "\", \"" << pn << ".vcxproj\", \"{A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D}\"\nEndProject\n";
     o << "Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n";
     o << "\t\tDebug|x64 = Debug|x64\n\t\tRelease|x64 = Release|x64\n";
     o << "\t\tDebug|x86 = Debug|x86\n\t\tRelease|x86 = Release|x86\n";
@@ -2011,7 +2012,9 @@ bool EmitProject(const std::string& folder) {
     forms::ParkActiveToModel();   // g_model → aktif form girdisi (üretim güncel veriyle)
     if (!MkDirsA(folder)) return false;
     std::string pn = g_settings.projectName;
-    // klasör yapısı: <folder>/<pn>/ kaynaklar, <folder>/<pn>.sln
+    // klasör yapısı (v7.2): <folder>/<pn>/ İÇİNDE her şey — kaynaklar + .sln
+    // (kullanıcı: "sln imgui demo nun içinde olmalı" — eski sürümlerde .sln
+    // klasörün DIŞINDA üretiliyordu)
     std::string projDir = JoinPathA(folder, pn);
     std::string binDir = JoinPathA(projDir, "Bin");
     if (!MkDirsA(projDir) || !MkDirsA(binDir)) return false;
@@ -2122,9 +2125,21 @@ bool EmitProject(const std::string& folder) {
     }
     // .sln + .vcxproj + .filters (v7) — write-if-different
     if (g_settings.genVS2019) {
-        if (!WriteFileIfDifferent(JoinPathA(folder, pn + ".sln"), EmitSln(pn))) return false;
+        // v7.2: .sln PROJE KLASÖRÜNÜN İÇİNDE
+        if (!WriteFileIfDifferent(JoinPathA(projDir, pn + ".sln"), EmitSln(pn))) return false;
         if (!WriteFileIfDifferent(JoinPathA(projDir, pn + ".vcxproj"), EmitVcxproj(pn))) return false;
         WriteFileIfDifferent(JoinPathA(projDir, pn + ".vcxproj.filters"), EmitVcxprojFilters(pn));
+        // göç: eski düzenin klasör DIŞI .sln'i bizim üretimimizse sil — çözüm
+        // tek konumda kalsın ("Documents'ta saçma sapan sln kalıntısı" temizliği)
+        {
+            std::string legacy = JoinPathA(folder, pn + ".sln");
+            if (FileExistsA(legacy)) {
+                std::string txt;
+                if (ReadFileTextA(legacy, txt) &&
+                    txt.find("A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D") != std::string::npos)
+                    remove(legacy.c_str());
+            }
+        }
     }
     // mingw betiği
     if (g_settings.genMinGW) {

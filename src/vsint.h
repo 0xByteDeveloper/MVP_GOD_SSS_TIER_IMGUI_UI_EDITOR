@@ -24,6 +24,11 @@ struct VSInstance {
 // Çalışan VS örneklerini listele (Windows'ta Toolhelp32; başka ortamda boş döner)
 std::vector<VSInstance> Enumerate();
 
+// v7.2 — çözüm dosyasındaki (.sln) projeleri listele: "Project(...)" satırları
+// ayrıştırılır, vcxproj yolları sln klasörüne göre çözülür (diskte var olanlar).
+// Faz 2.30 "EnumerateProjectsOfSolution" karşılığı.
+std::vector<std::string> ProjectsOfSolution(const std::string& slnPath);
+
 // Bilinen köklerde (source\\repos vb.) .sln arar
 std::string FindSlnOnDisk(const std::string& solutionName);
 // Klasörde .sln tarar (bin/obj/.vs atlanır)

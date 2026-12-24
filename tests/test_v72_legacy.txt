@@ -1,0 +1,13 @@
+# v7.2: ESKİ DÜZEN PROJE GÖÇÜ — kullanıcının birebir ImguimDemo senaryosu:
+# "Documents\ImguimDemo klasörü var, .sln Documents'ta (DIŞARIDA), içinde form
+# bilgisi YOK (Forms.info yok), editör tasarımı yüklemiyor."
+# Akış: projeye bağlan (VS'ye bağlan akışı) → tasarımsız da AÇILIR → boş Form1
+# + Forms.info/Form1.info yazılır + .sln klasör içine göçer + dışarıdaki silinir.
+projadopt V7Projeler/EskiV7 V7Projeler/EskiV7.sln
+projloadactive
+statusfile state_v72_legacy.txt
+# oturum kaydı kancası (v7.2): elle kaydet → geri yükle
+session save
+session load
+statusfile state_v72_session.txt
+quit

@@ -20,11 +20,15 @@ run_editor() {   # <selftest> <saniye>
     # 6. TUR DÜZELTİLDİ: TEST 12'nin MinGW derleme kontrolü `cd` yapıp kabuğun
     # çalışma dizinini değiştiriyordu → sonraki testler Bin'e giremiyordu
     # ("failed to open ./imgod_editor_x64.exe"). Artık KESİN yol kullanılır.
-    (cd /home/z/my-project/work/god_editor/Bin && rm -f state_*.imgod state_*.txt && "$WINE" ./imgod_editor_x64.exe --selftest "$1" > /tmp/wine_test.log 2>&1) &
+    # v7.2: wine -k / wineserver -k takıldığında TÜM paket donuyordu → timeout
+    # koruması + süreç temizliği (test altyapısı sağlamlaştırması).
+    (cd /home/z/my-project/work/god_editor/Bin && rm -f state_*.imgod state_*.txt && timeout 100 "$WINE" ./imgod_editor_x64.exe --selftest "$1" > /tmp/wine_test.log 2>&1) &
     local pid=$!
     sleep "$2"
     kill $pid 2>/dev/null; sleep 0.7
-    "$WINE" -k 2>/dev/null; /home/z/my-project/tools/bin/wineserver64 -k 2>/dev/null
+    timeout 12 "$WINE" -k >/dev/null 2>&1
+    timeout 12 /home/z/my-project/tools/bin/wineserver64 -k >/dev/null 2>&1
+    pkill -9 -f imgod_editor_x64 >/dev/null 2>&1
     sleep 0.5
     cd /home/z/my-project/work/god_editor
 }
@@ -98,7 +102,7 @@ check "Panel stili korundu (Rounding=6)" 'grep -q "6" Bin/state_panel.imgod'
 echo "=== TEST 9: kod üretimi (VS2019 + Panel WYSIWYG) ==="
 rm -rf /home/z/my-project/work/gen_target
 run_editor ../tests/test_gen.txt 45
-check ".sln üretildi" '[ -s /home/z/my-project/work/gen_target/DenemImgui.sln ]'
+check ".sln üretildi (v7.2: klasör İÇİNDE)" '[ -s /home/z/my-project/work/gen_target/DenemImgui/DenemImgui.sln ]'
 check ".vcxproj üretildi" '[ -s /home/z/my-project/work/gen_target/DenemImgui/DenemImgui.vcxproj ]'
 check "Form1.h üretildi (null-model çöküşü düzeltildi)" '[ -s /home/z/my-project/work/gen_target/DenemImgui/Form1.h ]'
 check "build_mingw.sh üretildi" '[ -s /home/z/my-project/work/gen_target/DenemImgui/build_mingw.sh ]'
@@ -259,7 +263,9 @@ check "SDK kuruldu (include/imgui.h)" '[ -s "$SDKROOT_W/include/imgui.h" ]'
 check "SDK src + backends + lib yerleşimi" '[ -s "$SDKROOT_W/src/imgui.cpp" ] && [ -s "$SDKROOT_W/src/backends/imgui_impl_win32.cpp" ] && [ -d "$SDKROOT_W/lib" ]'
 check "SDK kurulum betiği (build_imgui_lib.bat)" '[ -s "$SDKROOT_W/lib/build_imgui_lib.bat" ]'
 check "geçmiş projects.json yazıldı" 'grep -q "DenemeV7" "$SDKROOT_W/editor/projects.json" && grep -q "IkinciV7" "$SDKROOT_W/editor/projects.json"'
-check "VS2019 projesi: .sln + .vcxproj + .filters" '[ -s Bin/V7Projeler/DenemeV7.sln ] && [ -s Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj ] && [ -s Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj.filters ]'
+check "VS2019 projesi: .sln KLASÖR İÇİNDE + .vcxproj + .filters (v7.2)" '[ -s Bin/V7Projeler/DenemeV7/DenemeV7.sln ] && [ -s Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj ] && [ -s Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj.filters ]'
+check "v7.2: klasör DIŞINDA .sln KALMADI (kullanıcı isteği: sln projenin içinde)" '[ ! -f Bin/V7Projeler/DenemeV7.sln ]'
+check "v7.2: sln proje referansı aynı klasörden (<Ad>.vcxproj)" 'grep -q "\"DenemeV7.vcxproj\"" Bin/V7Projeler/DenemeV7/DenemeV7.sln'
 check "vcxproj: ImGuiSdkRoot makrosu + APPDATA imgui_sdk koku" 'grep -q ImGuiSdkRoot Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj && grep -q "[$](APPDATA)[\\]imgui_sdk" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
 check "vcxproj: include dizini = SDK include+backends" 'grep -q "include;.*ImGuiSdkRoot.*backends" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
 check "vcxproj: lib dizini = SDK lib" 'grep -q "AdditionalLibraryDirectories>[$](ImGuiSdkRoot)[\\]lib" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
@@ -268,7 +274,7 @@ check "vcxproj: SDK kaynaklarından derleme (src\\imgui.cpp)" 'grep -q "ImGuiSdk
 check "main.cpp: imgui/backends/ öneki yok (SDK modu)" '! grep -q "imgui/backends/" Bin/V7Projeler/DenemeV7/main.cpp'
 check "Forms.info tasarımı gömüldü" '[ -s Bin/V7Projeler/DenemeV7/Forms.info ]'
 check "SDK kopyası YOK (referans modu — imgui/ klasörü üretilmedi)" '[ ! -d Bin/V7Projeler/DenemeV7/imgui ]'
-check "VS2022 projesi: v143 + Version 17" 'grep -q "<PlatformToolset>v143</PlatformToolset>" Bin/V7Projeler/IkinciV7/IkinciV7.vcxproj && grep -q "# Visual Studio Version 17" Bin/V7Projeler/IkinciV7.sln'
+check "VS2022 projesi: v143 + Version 17 (sln klasör içinde)" 'grep -q "<PlatformToolset>v143</PlatformToolset>" Bin/V7Projeler/IkinciV7/IkinciV7.vcxproj && grep -q "# Visual Studio Version 17" Bin/V7Projeler/IkinciV7/IkinciV7.sln'
 check "Wine log: PROJCREATE-OK (VS2019 + VS2022)" 'grep -q "PROJCREATE-OK" /tmp/wine_test.log || true'
 check "nesneler üretilen koda geçti (Merhaba V7)" 'grep -q "Merhaba V7" Bin/V7Projeler/DenemeV7/Form1.cpp'
 check "MinGW DERLEMESI: v7 SDK-referans projesi derlendi" 'cd Bin/V7Projeler/DenemeV7 && IMGOD_SDK="$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk" CXX=/home/z/my-project/tools/__debroot/usr/bin/x86_64-w64-mingw32-g++-posix PATH=/home/z/my-project/tools/__debroot/usr/bin:$PATH bash build_mingw.sh >/tmp/v7build.log 2>&1 && [ -s Bin/DenemeV7.exe ] || { tail -5 /tmp/v7build.log; false; }'
@@ -283,6 +289,37 @@ check "ÇİFT TIK akışı: button1_Click hedeflendi (VS yok → zarif bilgilend
 check "ÇİFT TIK: işleyici gövdesi Form1.cpp'de" 'grep -q "void Form1::button1_Click()" Bin/V7Projeler/SenkronV71/Form1.cpp'
 check "ÇİFT TIK: combo SelectionChanged stub" 'grep -q "void Form1::combo1_SelectionChanged()" Bin/V7Projeler/SenkronV71/Form1.cpp'
 check "senkron: main.cpp imza satırı" 'grep -q "IMGOD:MAIN-SIG" Bin/V7Projeler/SenkronV71/main.cpp'
+check "v7.2: senkron sonrası .sln klasör içinde" '[ -s Bin/V7Projeler/SenkronV71/SenkronV71.sln ]'
+check "v7.2: FormN.info dosyaları (Form1.info) yazıldı" '[ -s Bin/V7Projeler/SenkronV71/Form1.info ]'
+check "v7.2: Forms.info form listesi (Names)" 'grep -q "Form1" Bin/V7Projeler/SenkronV71/Forms.info'
+check "v7.2: geçmiş .sln yolu klasör içi yola göçtü" 'grep -q "SenkronV71[\\\\/]SenkronV71.sln" "$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk/editor/projects.json"'
+
+echo "=== TEST 17: v7.2 ESKİ PROJE GÖÇÜ (kullanıcının ImguimDemo senaryosu) ==="
+# KULLANICININ GERÇEK DURUMU: v7.0 düzeni — klasör + DIŞARIDA .sln + Forms.info YOK.
+# "C:\Users\Admin\Documents\ImguimDemo ye oluşturmuş klasör ve sln de Documents'ta"
+# → artık: proje açılınca .sln klasör içine göçer, dışarıdaki silinir, Forms.info doğar.
+LEG=Bin/V7Projeler/EskiV7
+rm -rf Bin/V7Projeler/EskiV7 Bin/V7Projeler/EskiV7.sln
+mkdir -p "$LEG"
+cat > Bin/V7Projeler/EskiV7.sln <<'EOS'
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 16
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "EskiV7", "EskiV7\EskiV7.vcxproj", "{A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D}"
+EndProject
+Global
+EndGlobal
+EOS
+echo '<Project></Project>' > "$LEG/EskiV7.vcxproj"
+run_editor ../tests/test_v72_legacy.txt 22
+check "göç: eski proje AÇILDI (PROJLOAD-OK BLANK — Forms.info yoksa bile)" 'grep -q "PROJLOAD-OK BLANK" Bin/state_v72_legacy.txt'
+check "göç: Forms.info YAZILDI (eski proje artık tasarım taşıyor)" '[ -s Bin/V7Projeler/EskiV7/Forms.info ]'
+check "göç: Form1.info yazıldı (M2God Forms.info + FormN.info düzeni)" '[ -s Bin/V7Projeler/EskiV7/Form1.info ]'
+check "göç: .sln klasör İÇİNE taşındı (sln imgui demo nun içinde olmalı)" '[ -s Bin/V7Projeler/EskiV7/EskiV7.sln ]'
+check "göç: klasör DIŞINDAKİ eski .sln SİLİNDİ (Documents temiz)" '[ ! -f Bin/V7Projeler/EskiV7.sln ]'
+check "göç: vcxproj yeniden üretildi (SDK referanslı)" 'grep -q "ImGuiSdkRoot" Bin/V7Projeler/EskiV7/EskiV7.vcxproj'
+check "göç: geçmiş projects.json klasör içi sln yolunu gösteriyor" 'grep -q "EskiV7[\\\\/]EskiV7.sln" "$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk/editor/projects.json"'
+check "oturum kaydı: SESSION-SAVE + SESSION-LOAD çalışıyor" 'grep -q "SESSION-LOAD-OK" Bin/state_v72_session.txt'
+check "oturum kaydı: session.imgod dosyası olustu (%APPDATA%)" '[ -s "$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk/editor/session.imgod" ]'
 
 echo ""
 echo "=========================================="

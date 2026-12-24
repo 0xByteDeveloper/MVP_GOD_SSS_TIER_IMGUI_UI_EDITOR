@@ -1,0 +1,23 @@
+#!/bin/bash
+# run_logic_tests.sh — taşınabilir mantık testleri (Wine gerektirmez)
+# test_v71_sync.cpp + test_v7_logic.cpp + yeni v7.2 kontrolleri
+set -e
+cd "$(dirname "$0")/.."
+SRC="src/imgod.cpp src/json.cpp src/catalog.cpp src/model.cpp src/forms.cpp src/theme.cpp src/vsint.cpp src/sdkint.cpp src/projmgr.cpp src/codegen.cpp src/objstyle.cpp"
+IMG="imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp imgui/imgui_widgets.cpp"
+
+echo "== v7.1 senkron mantık testleri =="
+g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v71 tests/test_v71_sync.cpp $SRC $IMG
+/tmp/test_v71 | tail -6
+
+if [ -f tests/test_v7_logic.cpp ]; then
+    echo "== v7 mantık testleri =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v7 tests/test_v7_logic.cpp $SRC $IMG
+    /tmp/test_v7 | tail -6
+fi
+if [ -f tests/test_v72_logic.cpp ]; then
+    echo "== v7.2 mantık testleri =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v72 tests/test_v72_logic.cpp $SRC $IMG
+    /tmp/test_v72 | tail -40
+fi
+echo "OK: mantık testleri tamam"

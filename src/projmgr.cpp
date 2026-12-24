@@ -28,6 +28,21 @@ static bool   s_lastSyncOk = false;
 static std::string s_lastSyncTime;    // "14:32:05"
 static std::string s_lastSyncMsg;
 
+// v7.2 — küçük yardımcılar
+static std::string LowerA(std::string s) {
+    for (auto& c : s)
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    return s;
+}
+static bool EqCIA(const std::string& a, const std::string& b) { return LowerA(a) == LowerA(b); }
+static bool DeleteFileX(const std::string& p) {
+#ifdef _WIN32
+    return DeleteFileA(p.c_str()) != 0;
+#else
+    return remove(p.c_str()) == 0;
+#endif
+}
+
 // ---------------------------------------------------------------------------
 //  v7.1 — aktif proje
 void SetActive(int idx) {
@@ -230,11 +245,18 @@ void Remove(size_t idx) {
 
 void RemoveMissing() {
     bool ch = false;
+    // v7.2: aktif projenin KİMLİĞİ (klasörü) silinme öncesi hatırlanır —
+    // RemoveMissing geçmişten satır silince s_active kayıyordu ve senkron
+    // YANLIŞ projeye yazabiliyordu (gizli hata).
+    std::string activeDirBefore = ActiveDir();
     for (size_t i = 0; i < s_hist.size(); ) {
         if (!FileExistsA(s_hist[i].dir)) { s_hist.erase(s_hist.begin() + i); ch = true; }
         else i++;
     }
-    if (ch) SaveHistory();
+    if (ch) {
+        SaveHistory();
+        SetActiveByDir(activeDirBefore);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +313,9 @@ bool CreateProject(const CreateParams& p, std::string* err) {
     ProjectEntry e;
     e.name = name;
     e.dir = projDir;
-    e.sln = JoinPathA(folder, name + ".sln");
+    // v7.2 KULLANICI İSTEĞİ: "sln imgui demo nun İÇİNDE olmalı" — .sln artık
+    // <Konum>/<Ad>/<Ad>.sln (klasörün dışında değil — Faz 2.30 düzeni).
+    e.sln = JoinPathA(projDir, name + ".sln");
     e.created = NowStr();
     e.lastOpened = "-";
     e.vsYear = codegen::g_settings.vsYear;
@@ -349,12 +373,87 @@ bool OpenFolder(const ProjectEntry& e) {
 #endif
 }
 
-bool LoadDesign(const ProjectEntry& e) {
+bool LoadDesign(const ProjectEntry& e, std::string* note, bool* hadDesign) {
+    if (note) note->clear();
+    if (hadDesign) *hadDesign = false;
     std::string info = JoinPathA(e.dir, "Forms.info");
-    if (!FileExistsA(info)) return false;
-    bool ok = forms::LoadProject(info);
-    if (ok) SetActiveByDir(e.dir);              // v7.1: tasarım yüklendi → proje aktif
-    return ok;
+    if (FileExistsA(info)) {
+        bool ok = forms::LoadProject(info);
+        if (ok) {
+            SetActiveByDir(e.dir);              // v7.1: tasarım yüklendi → proje aktif
+            if (hadDesign) *hadDesign = true;
+            if (note) *note = "Forms.info yuklendi (" + std::to_string((int)forms::Count()) + " form)";
+        } else if (note) *note = "Forms.info okunamadi — bos Form1";
+        return ok;
+    }
+    // v7.2: Forms.info YOK (eski v7.0 projesi / başka araç) — yine de aç:
+    // boş Form1 + proje AKTİF. İlk değişiklikte otomatik senkron Forms.info'yu
+    // yazar ve projeyi yeni düzene taşır ("eski projeyi yükleyecek şekilde
+    // açıcam" akışı — Faz 2.30 "Forms.info yoksa boş tasarım" davranışı).
+    forms::Init();
+    SetActiveByDir(e.dir);
+    // v7.2: hemen bir kez senkronla — Forms.info + <Form>.info + kod doğsun,
+    // .sln klasör içine göçsün (eski proje TEK hamlede yeni düzene geçer)
+    {
+        std::string st, er;
+        SyncActiveProject(&st, &er);
+    }
+    if (note) *note = "kayitli tasarim yok (eski proje) — bos Form1 acildi ve projeye yazildi";
+    return true;
+}
+
+// v7.2 — TAM açılış: tasarım + VS + geçmiş (çift tık akışı)
+bool OpenProjectFull(ProjectEntry& e, std::string* status) {
+    if (status) status->clear();
+    std::string note;
+    bool hadDesign = false;
+    bool designOk = LoadDesign(e, &note, &hadDesign);
+    std::string verr;
+    bool vsOk = OpenInVS(e, &verr);
+    if (status) {
+        *status = e.name + ": " + (designOk ? note : "tasarim yuklenemedi") +
+                  (vsOk ? " | VS acildi" : (" | VS acilmadi: " + verr));
+    }
+    return designOk;   // tasarım yüklendiyse editöre geç
+}
+
+// v7.2 — geçmişe yabancı projeyi kabul et (VS'ye bağlanırken bulunan çözümler)
+ProjectEntry* AdoptProject(const std::string& dir, const std::string& sln, int vsYear) {
+    if (dir.empty() || !FileExistsA(dir)) return nullptr;
+    for (size_t i = 0; i < History().size(); i++)
+        if (EqCIA(s_hist[i].dir, dir)) { s_active = (int)i; return &s_hist[i]; }
+    ProjectEntry e;
+    e.name = BaseNameA(dir);
+    if (e.name.empty()) e.name = "Proje";
+    e.dir = dir;
+    e.sln = sln;
+    e.created = "-";
+    e.lastOpened = NowStr();
+    e.vsYear = vsYear > 0 ? vsYear : 2019;
+    e.backend = 0;
+    e.themeId = 0;
+    s_hist.insert(s_hist.begin(), e);
+    SaveHistory();
+    s_active = 0;
+    return &s_hist[0];
+}
+
+// v7.2 — eski düzen göçü: .sln klasör DIŞINDAYSAYSA içeri taşı.
+// v7.0/v7.1 üretimi <Konum>/<Ad>.sln yazıyordu (kullanıcı şikayeti: "sln
+// imgui demo nun içinde olmalı"). Yeni üretim klasör içine yazar; bu işlev
+// eski dış sln'i siler (içimizde üretilmişse) + geçmiş kaydını tazeler.
+static void MigrateLegacySln(ProjectEntry& e) {
+    std::string inFolder = JoinPathA(e.dir, e.name + ".sln");
+    if (!FileExistsA(inFolder)) return;
+    // geçmişteki sln hâlâ dışarıyı gösteriyorsa ve dışarıdaki dosya BİZİM
+    // üretimimizse (imza GUID'i içeriyorsa) sil — kullanıcı çözümü tek konumda kalsın
+    if (!e.sln.empty() && !EqCIA(e.sln, inFolder) && FileExistsA(e.sln)) {
+        std::string txt;
+        if (ReadFileTextA(e.sln, txt) && txt.find("A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D") != std::string::npos)
+            DeleteFileX(e.sln);
+    }
+    e.sln = inFolder;
+    SaveHistory();
 }
 
 bool UpdateProject(ProjectEntry& e, std::string* err) {
@@ -379,13 +478,63 @@ bool UpdateProject(ProjectEntry& e, std::string* err) {
     codegen::g_settings.useSdk   = true;
     codegen::g_settings.vsYear   = e.vsYear > 0 ? e.vsYear : 2019;
     codegen::g_settings.sdkRoot  = sdkint::SdkRoot();
-    std::string folder = DirOfA(e.sln);
-    if (folder.empty() || !FileExistsA(folder)) folder = DirOfA(e.dir);
+    // v7.2: üretim kökü = proje klasörünün ÜSTÜ (EmitProject <folder>/<Ad>/ yazar).
+    // Eski kayıtlarda sln klasör dışındaydı (DirOfA(sln) = üst klasör — tesadüfen
+    // doğruydu); yeni düzende sln içinde olduğundan DIR OF SLN ARTIK YANLIŞ olurdu.
+    std::string folder = DirOfA(e.dir);
+    if (folder.empty() || !FileExistsA(folder))
+        folder = DirOfA(e.sln);                 // son çare: sln'in bulunduğu klasör
+    if (folder.empty() || !FileExistsA(folder)) {
+        if (err) *err = "uretim koklu bulunamadi";
+        return false;
+    }
     if (!codegen::EmitProject(folder)) {
         if (err) *err = "yeniden uretilemedi: " + folder;
         return false;
     }
+    // v7.2: klasör adı proje adıyla aynıysa e.dir'i normalize et (harf farklılığı)
+    std::string want = JoinPathA(folder, e.name);
+    if (!EqCIA(want, e.dir)) e.dir = want;
+    MigrateLegacySln(e);                        // dışarıdaki eski sln → içeri + geçmiş taze
     return true;
+}
+
+// ---------------------------------------------------------------------------
+//  v7.2 — OTURUM OTOMATİK KAYDI
+//  Aktif proje YOKKEN yapılan tasarımlar kaybolmasın ("editör formu kaydetmiyor
+//  galiba" şikayeti): %APPDATA%\imgui_sdk\editor\session.imgod'a yazılır.
+// ---------------------------------------------------------------------------
+std::string SessionPath() {
+    std::string root = sdkint::SdkRoot();
+    if (root.empty()) return "";
+    return JoinPathA(root, "editor/session.imgod");
+}
+bool SessionExists() {
+    std::string p = SessionPath();
+    return !p.empty() && FileExistsA(p);
+}
+bool SessionSave() {
+    std::string p = SessionPath();
+    if (p.empty()) return false;
+    std::string d = DirOfA(p);
+    MkDirsA(d);
+    return forms::SaveProjectTo(p);   // saf yazım: ProjectDir/dirty dokunulmaz
+}
+bool SessionLoad() {
+    std::string p = SessionPath();
+    if (p.empty() || !FileExistsA(p)) return false;
+    return forms::LoadProject(p);
+}
+void SessionAutosaveTick(double now, bool designDirty) {
+    static double s_since = -1.0;
+    // aktif proje varsa otomatik senkron zaten yazıyor — oturum kaydı gerekmez
+    if (ActiveProject()) { s_since = -1.0; return; }
+    if (!designDirty) { s_since = -1.0; return; }
+    if (s_since < 0.0) s_since = now;
+    if (now - s_since >= 3.0) {          // 3 sn durgunluk → yaz
+        SessionSave();
+        s_since = -1.0;
+    }
 }
 
 } // namespace projmgr

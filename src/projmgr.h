@@ -30,7 +30,8 @@ struct ProjectEntry {
 
 struct CreateParams {
     std::string name;          // proje adı (sanitize edilir)
-    std::string folder;        // üst klasör → <folder>/<name>/<name>.vcxproj + <folder>/<name>.sln
+    std::string folder;        // üst klasör → <folder>/<name>/ içinde HER ŞEY
+                               // (v7.2: .sln artık <folder>/<name>/<name>.sln — klasör dışında değil)
     int  vsYear = 2019;        // VS seçimi (0 = seçilmedi → v142/VS2019 üret)
     int  backend = 0;          // EditorBackend::DX11
     int  themeId = 0;
@@ -57,8 +58,19 @@ void RemoveMissing();                             // diskte kalmamışları temi
 // --- eylemler ---
 bool OpenInVS(ProjectEntry& e, std::string* err = nullptr);   // VS başlat + lastOpened güncelle
 bool OpenFolder(const ProjectEntry& e);                       // explorer'da klasör
-bool LoadDesign(const ProjectEntry& e);                       // Forms.info'yu editöre yükle
+// v7.2: tasarımı yükle. Forms.info VARSA geri yüklenir; YOKSA boş Form1 ile
+// açılır ve proje AKTİF yapılır (senkron bir sonraki değişiklikte Forms.info'yu
+// yazar — eski/v7.0 projeleri böyle kurtarılır). note: insan-okur sonuç;
+// hadDesign: Forms.info diskte var mıydı.
+bool LoadDesign(const ProjectEntry& e, std::string* note = nullptr, bool* hadDesign = nullptr);
 bool UpdateProject(ProjectEntry& e, std::string* err = nullptr); // editördeki TASARIMI mevcut projeye yeniden yaz
+
+// v7.2: TAM açılış — tasarımı yükle + VS'de aç + geçmişı tazele.
+// ("çift tıkladığımda VS açılıyor ama editör tasarımı yüklemiyor" köküne çözüm)
+bool OpenProjectFull(ProjectEntry& e, std::string* status = nullptr);
+
+// v7.2: geçmişte olmayan bir projeyi (ör. VS'ye bağlanırken bulunan) kaydet + aktif yap
+ProjectEntry* AdoptProject(const std::string& dir, const std::string& sln, int vsYear = 0);
 
 // ---------------------------------------------------------------------------
 //  v7.1 — AKTİF PROJE + OTOMATİK SENKRON ("editörde değiştir → derle → gör")
@@ -86,5 +98,17 @@ extern double AUTOSYNC_DELAY;
 
 // şimdi bilgisi ("2026-12-04 14:32")
 std::string NowStr();
+
+// ---------------------------------------------------------------------------
+//  v7.2 — OTURUM OTOMATİK KAYDI ("editör formu kaydetmiyor" şikayeti)
+//  Projeye bağlı olmayan tasarımlar (VS'siz mod / aktif proje yokken) düzen
+//  değiştikçe %APPDATA%\imgui_sdk\editor\session.imgod'a kendiliğinden yazılır.
+//  Çıkışta da bir kez yazılır. Welcome ekranından geri yüklenebilir.
+// ---------------------------------------------------------------------------
+std::string SessionPath();               // %APPDATA%\imgui_sdk\editor\session.imgod
+bool SessionExists();                    // kayıtlı oturum var mı
+bool SessionSave();                      // şimdi yaz (aktif proje yoksa anlamlı)
+bool SessionLoad();                      // editöre geri yükle
+void SessionAutosaveTick(double now, bool designDirty);   // Draw içinde çağrılır
 
 } // namespace projmgr

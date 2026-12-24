@@ -34,7 +34,8 @@ bool DeleteAt(int index);
 void SwitchTo(int index);          // aktif formu değiştir (aktif olana park/unpark)
 
 // proje kaydet/yükle
-bool SaveProjectAs(const std::string& path);       // .imgod tek dosya
+bool SaveProjectAs(const std::string& path);       // .imgod tek dosya (ProjectDir'e bağlar)
+bool SaveProjectTo(const std::string& path);       // v7.2: saf yazım — ProjectDir/.dirty DOKUNMAZ (oturum kaydı)
 bool LoadProject(const std::string& path);        // .imgod VEYA Forms.info algılar
 bool SaveFolderProject(const std::string& dir);   // Forms.info + FormN.info
 bool LoadFolderProject(const std::string& infoPath);

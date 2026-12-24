@@ -11,6 +11,7 @@
 #include "vsint.h"
 #include "codegen.h"
 #include "sdkint.h"
+#include "projmgr.h"      // v7.2: çıkışta oturum kaydı (SessionSave)
 #include "ui_editor.h"
 #include "canvas.h"
 
@@ -387,6 +388,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int nShow) {
         }
         PresentBE[g_es.editorBackend](hwnd);
     }
+
+    // v7.2 — ÇIKIŞTA OTURUM KAYDI: "imgui editör formu kaydetmiyor galiba"
+    // şikayetine kökten çözüm — editör nasıl kapatılırsa kapatılsın son tasarım
+    // %APPDATA%\imgui_sdk\editor\session.imgod'a yazılır (aktif proje yoksa;
+    // varsa otomatik senkron zaten projeye yazdı).
+    if (!projmgr::ActiveProject()) projmgr::SessionSave();
 
     ImGui_ImplWin32_Shutdown();
     ShutdownBE[g_es.editorBackend]();      // önce renderer backend kapanır

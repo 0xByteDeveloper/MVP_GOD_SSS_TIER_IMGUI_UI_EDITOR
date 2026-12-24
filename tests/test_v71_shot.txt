@@ -1,0 +1,11 @@
+# v7.1 ekran görüntüsü: editör + otomatik senkron göstergesi + durum çubuğu
+projcreate SenkronV71 2019 0
+add Button 60 80
+set button1 Text "TiklaBeni"
+add Combo 60 130
+add TextBox 60 180
+set textbox1 Value "Notlar..."
+wait 160
+snap off
+wait 400
+quit

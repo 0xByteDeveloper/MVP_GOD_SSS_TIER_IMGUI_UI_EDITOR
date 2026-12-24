@@ -124,7 +124,11 @@ std::string ProjectDir() { return g_projectDir; }
 void SetProjectDir(const std::string& d) { g_projectDir = d; }
 
 // --- tek dosya kayıt -------------------------------------------------------
-bool SaveProjectAs(const std::string& path) {
+// v7.2: saf yazım çekirdeği — ProjectDir'e bağlanmaz. g_modelDirty'yi TEMİZLER
+// (kayıt semantics — SaveProjectAs ile aynı; oturum kaydı da "kaydedildi" der).
+// DİKKAT: ParkActiveToModel → FromJson ara adımda dirty=true yapar; sonda
+// bilinçli olarak temizlenir (kök neden: FromJson'un global yan etkisi).
+bool SaveProjectTo(const std::string& path) {
     ParkActiveToModel();   // g_model → aktif form girdisi
     json::Value root = json::Value::MakeObj();
     SetS(root, "format", "imgod-project");
@@ -139,11 +143,14 @@ bool SaveProjectAs(const std::string& path) {
     }
     root.Set("Forms", arr);
     bool ok = WriteFileTextA(path, json::Stringify(root, true) + "\n");
-    if (ok) {
-        SetProjectDir(DirOfA(path));
-        g_modelDirty = false;
-    }
+    if (ok) g_modelDirty = false;   // kaydedildi → temiz (ProjectDir DOKUNULMAZ)
     return ok;
+}
+bool SaveProjectAs(const std::string& path) {
+    if (!SaveProjectTo(path)) return false;
+    SetProjectDir(DirOfA(path));
+    g_modelDirty = false;
+    return true;
 }
 
 bool LoadProject(const std::string& path) {

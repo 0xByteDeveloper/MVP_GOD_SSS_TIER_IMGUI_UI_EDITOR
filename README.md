@@ -69,39 +69,61 @@ formda bir şeye tıkladığımda VS2019 açılsın."*
 ## Dosyalar
 ```
 src/sdkint.{h,cpp}    ImGui SDK yöneticisi (%APPDATA%\imgui_sdk kurulum/sorgu/bat)
-src/projmgr.{h,cpp}   Proje Yöneticisi (oluşturma + geçmiş + VS açma + tasarım yaz/oku)
-src/vsint.{h,cpp}     +vswhere keşfi (2017/2019/2022) + devenv başlatma + yedek yollar
+src/projmgr.{h,cpp}   Proje Yöneticisi (oluşturma + geçmiş + VS açma + tasarım yaz/oku + oturum kaydı)
+src/vsint.{h,cpp}     +vswhere keşfi (2017/2019/2022) + devenv başlatma + ProjectsOfSolution
 src/codegen.cpp       SDK-referanslı .vcxproj/.filters/.sln (v141/v142/v143) + %s güvenli metin
 src/ui_editor.cpp     Başlangıç ekranı v7 (yeni proje + Projelerim) + Proje menüsü + F7/Ctrl+Shift+N/P
 imgui/                Resmî Dear ImGui 1.91.8 (çekirdek + TÜM backend'ler — SDK kurulum kaynağı)
-tests/                15 Wine senaryosu + test_v7_logic.cpp + make_sdk.cpp (imgui_sdk.zip üretici)
+tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2) + make_sdk.cpp
 ```
 
 ## Sürüm notları
-- v7: proje oluşturucu + geçmiş + imgui_sdk referans modu (bu dosya)
+- v7.2: satır düğmeleri tek tık, .sln klasör içine, eski proje göçü + tasarım yükleme,
+  çalışan VS'ye bağlanma (yeni örnek açılmaz), etiket düğmesi çökmesi, oturum kaydı
+- v7.1: otomatik senkron + çift tık → işleyiciye git + gövde koruma
+- v7: proje oluşturucu + geçmiş + imgui_sdk referans modu
 - v6: TextBox dikey boyut, groupbox reparent/kırpma, etiket gizleme (önceki README'ler zip içinde)
 
-## v7.1 — YENİ: OTOMATİK SENKRON + ÇİFT TIK → İŞLEYİCİYE GİT + GÖVDE KORUMA
+## v7.2 — KULLANICI HATA BİLDİRİMLERİNE KÖKLÜ ÇÖZÜM
 
-Kullanıcı talebi: *"button ve combobox ekledim, derledim, VS projesinde yoktu...
-çift tıkladım, VS'de button1_click şeklinde kullanmadı... senkron olayı yok mu?"*
-(M2GodWin32 Faz 2.30 referans davranışıyla.)
+Bildirilen: *"VS'de AC / Klasör / Tasarım / Yaz gözüküyo ama hangisine basarsam
+basayım işlemiyo, 2 kere basınca VS açıyor... eski formu yüklemiyo... sln
+Documents'ta kalıyor, imguidemo klasörünün içinde form bilgisi yok... VS'ye
+bağlan deyince 2 tane Visual Studio açılıyor... etiketleri kapat'a basınca
+çöküyor."*
 
-1. **OTOMATİK SENKRON (designsync ruhu)**
-   - Aktif proje: üretince/yükleyince otomatik bağlanır (`projmgr::ActiveProject`).
-   - Tasarım değiştikçe ~1 sn sonra Forms.info + kod **kendiliğinden** projeye yazılır —
-     Ctrl+S gerekmez. Durum çubuğu: `Senkron: <Ad> [OK] <zaman> — <n> form, <m> nesne`.
-   - write-if-different: içerik aynıysa dosyaya dokunulmaz (VS sormaz).
-2. **ÇİFT TIK AKIŞI (EnsureHandlerAndGoto — Faz 2.30 birebir)**
-   - Canvas'ta nesneye çift tık → varsayılan olay (Button→Click, Combo→SelectionChanged);
-     boş alan → Form_Load; Olay panelindeki satıra çift tık → aynı akış.
-   - İşleyici garantilenir → anında senkron → satır bulunur → **VS'de dosya açılır +
-     Edit.GoTo ile button1_Click gövdesine atlanır** (ROT/DTE otomasyonu; VS kapalıysa
-     açılır; DTE yoksa devenv /edit + Ctrl+G tuş enjeksiyonu).
-3. **GÖVDE KORUMA**
-   - Senkron yalnız Render bloklarını yeniler; `button1_Click` gövdeniz + OnLoad +
-     main.cpp (imza değişmedikçe) ASLA ezilmez. Silinen nesnenin gövdesi + prototipi kalır.
+1. **SATIR DÜĞMELERİ TEK TIKLA ÇALIŞIR (Selectable AllowOverlap)**
+   - Eski tabloda satır `Selectable`'ı (SpanAllColumns) Eylemler sütunundaki
+     düğmelerin ÜSTÜNDE kalıyordu → düğmeler İLK TIKTI yutuyordu; "2. tık" aslında
+     satıra ÇİFT TIKTI (= VS'de aç). Artık `ImGuiSelectableFlags_AllowOverlap`.
+2. **ÇİFT TIK = TAM AÇILIŞ — tasarım DA YÜKLENİR**
+   - Eskiden çift tık yalnız VS açıyordu; editör "sıfır menü"de kalıyordu.
+     Şimdi: Forms.info → editöre geri yüklenir + VS'de açılır + **SON PROJEYİ AÇ**
+     düğmesi (welcome 2. bölüm) tek hamlede aynısını yapar.
+3. **.sln PROJE KLASÖRÜNÜN İÇİNDE**
+   - Yeni üretim: `<Konum>/<Ad>/<Ad>.sln` (eski: `<Konum>/<Ad>.sln` — klasörün
+     dışı). Eski projeler ilk yazımda OTOMATİK GÖÇER: dışarıdaki bizim sln silinir,
+     geçmiş kaydı güncellenir ("Documents'ta saçmalık" temizliği).
+4. **ESKİ PROJE AÇILIŞI (Forms.info yoksa bile)**
+   - Faz 2.30 davranışı: Forms.info yoksa boş tasarım açılır + proje AKTİF olur;
+     senkron hemen Forms.info + Form1.info yazar (M2God Forms.info/FormN.info
+     düzeni). "Tasarım" düğmesi de aynı davranır.
+5. **ÇALIŞAN VS'YE BAĞLAN — YENİ ÖRNEK AÇILMAZ**
+   - Faz 2.30 DoConnectInstance uyarlaması: çalışan devenv DOKUNULMAZ; sln'in
+     projeleri çözülür (`ProjectsOfSolution`), birden çoksa LİSTEDEN seçilir,
+     Forms.info yüklenir, proje geçmişe benimsenir (aktif senkron hedefi olur).
+     `%USERPROFILE%\Documents/Desktop/Downloads` artık sln taramasında.
+6. **ETİKETLERİ KAPAT ÇÖKMESİ DÜZELTİLDİ**
+   - Araç çubuğu düğmesi tıklanınca `g_hideLabels` değişip PopStyleColor koşulu
+     ters düşüyordu → 3 renk yığını boşaltılmıyordu → ImGui stil yığını dengesizliği
+     → çökme. Push kararı düğmeden ÖNCE alınır, pop koşulsuz çağrılır.
+7. **OTURUM OTOMATİK KAYDI ("editör formu kaydetmiyor" şikayeti)**
+   - Aktif proje yokken tasarım değişince (~3 sn) `%APPDATA%\imgui_sdk\editor\
+     session.imgod`a yazılır; çıkışta da bir kez yazılır. Welcome → 4) "Son
+     oturumu geri yükle" ile kurtarılır.
+8. **GİZLİ HATA: RemoveMissing aktifliği kaydırıyordu**
+   - Geçmişten silinen kayıt s_active indeksini kaydırıp senkronu YANLIŞ projeye
+     yazabiliyordu → artık aktif projenin kimliği (klasörü) korunur.
 
-Testler: TEST 1-16 / **112 doğrulama PASS** (Wine + gerçek derleme) +
-`tests/test_v71_sync.cpp` **47 mantık testi** (gövde koruma, otomatik senkron zamanı,
-yetim gövde, main.cpp imzası, satır bulma, uçtan uca kullanıcı senaryosu).
+Testler: **17 Wine senaryosu / 130+ doğrulama** + mantık testleri
+(v7: 53, v7.1: 47, v7.2: 41 doğrulama — Wine gerektirmez: `tests/run_logic_tests.sh`).
