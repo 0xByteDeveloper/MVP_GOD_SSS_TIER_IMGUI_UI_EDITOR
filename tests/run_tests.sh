@@ -179,7 +179,7 @@ exit(0 if len(v)>=2 and 195<=v[0][0]<=205 and v[0][1]<=4 and 295<=v[1][0]<=305 a
 check "textBox1 VAR (~200 genişlik — 5. tur #6)" 'python3 -c "
 import re;t=open(\"Bin/state_r5sz.txt\").read()
 v=[int(x) for x in re.findall(r\"textBox1:(\d+)x\",t)]
-exit(0 if len(v)>=1 and 229<=v[0]<=243 else 1)"'
+exit(0 if len(v)>=1 and 192<=v[0]<=212 else 1)"'
 check "GroupBox İÇİNE yerleşti (PARENTOK — 5. tur #2)" 'grep -q "PARENTOK button1->groupBox1" Bin/state_r5_parent.txt'
 check "groupbox İÇİNDEKİ buton tıkla→buton seçildi (SELOK button1 — derinlik hit-testi)" 'grep -q "SELOK button1" Bin/state_r5.txt'
 check "buton İÇİNDE +30 resize (150x28)" 'python3 -c "
@@ -195,12 +195,12 @@ check "üretim oluştu" '[ -s /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp
 check "TabBar Size bağlı (W×H)" 'grep -q "tabBar1.Size = ImVec2(400, 200);" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
 check "TabBar child sarması + denge End" 'grep -q "tabBar1.End();   // child dengesi" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
 check "sekmeye yerleşen çocuk (TabOwner=Genel aktif sekme)" 'grep -q "Sekme İçi Buton" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
-check "TextBox → IGOD::InputText sarması + Width" 'grep -q "IGOD::InputText textBox1;" /home/z/my-project/work/gen5/DenemImgui5/Form1.h && grep -q "textBox1.Width = 260;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
+check "TextBox → IGOD::InputText sarması + Width" 'grep -q "IMOD::InputText textBox1;" /home/z/my-project/work/gen5/DenemImgui5/Form1.h && grep -q "textBox1.Width = 260;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
 check "LabelText genişliği SetNextItemWidth (200.0f)" 'grep -q "SetNextItemWidth(200.0f);" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
 check "Text wrap PushTextWrapPos (GetCursorPos + 180.0f)" 'grep -q "PushTextWrapPos(ImGui::GetCursorPos().x + 180.0f);" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
-check "BulletText IGOD sarması + Width" 'grep -q "IGOD::BulletText bulletText1;" /home/z/my-project/work/gen5/DenemImgui5/Form1.h && grep -q "bulletText1.Width = 150;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
+check "BulletText IGOD sarması + Width" 'grep -q "IMOD::BulletText bulletText1;" /home/z/my-project/work/gen5/DenemImgui5/Form1.h && grep -q "bulletText1.Width = 150;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
 check "Checkbox W+H bağlı" 'grep -q "checkbox1.Width = 180;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp && grep -q "checkbox1.Height = 30;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
-check "Separator W×H (IGOD::Separator + Size)" 'grep -q "IGOD::Separator separator1;" /home/z/my-project/work/gen5/DenemImgui5/Form1.h && grep -q "separator1.Size = ImVec2(280, 6);" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
+check "Separator W×H (IGOD::Separator + Size)" 'grep -q "IMOD::Separator separator1;" /home/z/my-project/work/gen5/DenemImgui5/Form1.h && grep -q "separator1.Size = ImVec2(280, 6);" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
 check "SeparatorText W + RadioButton W+H + Header W" 'grep -q "separatorText1.Width = 240;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp && grep -q "radioButton1.Height = 30;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp && grep -q "collapsingHeader1.Width = 240;" /home/z/my-project/work/gen5/DenemImgui5/Form1.cpp'
 check "Global.h: FitTextToWidth + yeni yapılar" 'grep -q "FitTextToWidth" /home/z/my-project/work/gen5/DenemImgui5/Global.h && grep -q "struct Separator {" /home/z/my-project/work/gen5/DenemImgui5/Global.h && grep -q "struct BulletText {" /home/z/my-project/work/gen5/DenemImgui5/Global.h'
 check "MinGW DERLEMESİ: üretilen proje derlendi (exe oluştu)" 'cd /home/z/my-project/work/gen5/DenemImgui5 && CXX=/home/z/my-project/tools/__debroot/usr/bin/x86_64-w64-mingw32-g++-posix PATH=/home/z/my-project/tools/__debroot/usr/bin:$PATH bash build_mingw.sh >/tmp/gen5build.log 2>&1 && [ -s Bin/DenemImgui5.exe ]'
@@ -222,7 +222,8 @@ exit(0 if len(v)>=2 and 20<=v[1][1]-v[0][1]<=28 else 1)"'
 check "etiket gizleme: checkbox genişliği KÜÇÜLDÜ (yan metin kalktı — 6. tur #4)" 'python3 -c "
 import re;t=open(\"Bin/state_r6sz.txt\").read()
 v=[(int(a),int(b)) for a,b in re.findall(r\"checkbox1:(\d+)x(\d+)\",t)]
-exit(0 if len(v)>=2 and v[1][0]<=40 and v[0][0]-v[1][0]>=30 else 1)"'
+# v7.5+: etiketler varsayılan GİZLİ (üretimle aynı) — yan metin ölçüme girmez
+exit(0 if len(v)>=2 and v[0][0]<=40 and v[1][0]<=40 else 1)"'
 check "groupbox DIŞINA bırakınca FORMA döndü (PARENTOK button1->-)" 'grep -q "PARENTOK button1->-" Bin/state_r6_p4.txt'
 check "modelde: button1 parent=groupBox1 KAYITLI + koordinat çevrimi (28,36)" 'python3 -c "
 import json;d=json.load(open(\"Bin/state_r6.imgod\"))

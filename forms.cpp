@@ -154,12 +154,22 @@ bool DeleteAt(int index) {
     return true;
 }
 void SwitchTo(int index) {
-    if (index < 0 || index >= (int)g_forms.size() || index == g_active) return;
+    if (index < 0 || index >= (int)g_forms.size()) return;
+    g_forms[index].viewClosed = false;   // v7.6: listeden tıklandı → yüzeyde YENİDEN AÇ
+    if (index == g_active) return;
     ParkActiveToModel();
     for (size_t i = 0; i < g_forms.size(); i++) g_forms[i].parked = ((int)i != index);
     g_active = index;
     g_forms[index].parked = false;
     SyncModelFromActive();
+}
+bool ViewClosed(int index) {
+    if (index < 0 || index >= (int)g_forms.size()) return false;
+    return g_forms[index].viewClosed;
+}
+void SetViewClosed(int index, bool closed) {
+    if (index < 0 || index >= (int)g_forms.size()) return;
+    g_forms[index].viewClosed = closed;
 }
 
 std::string ProjectDir() { return g_projectDir; }

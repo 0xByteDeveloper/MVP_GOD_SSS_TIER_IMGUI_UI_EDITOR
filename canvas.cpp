@@ -895,6 +895,23 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     // ================= 2) tasarlanan form — ÜRETİM temasıyla =================
     std::string title = m.formProps.count("Text") ? m.formProps["Text"] : "Form1";
     if (title.empty()) title = "Form1";   // boş başlık → ImGui assert; daima dolu
+    // v7.6 — X ile kapatılan form: yüzeyde çizilmez (Formlar panelinden tıklayınca
+    // yeniden açılır). Forma/projeye zarar gelmez — yalnız tasarım görünümü.
+    if (forms::Active() && forms::Active()->viewClosed) {
+        std::string fname = forms::Active()->name;
+        ImDrawList* dl2 = ImGui::GetForegroundDrawList();
+        std::string l1 = fname + " tasarım yüzeyinde kapalı (X)";
+        std::string l2 = "Yeniden açmak için sağ üstteki 'Formlar' panelinde " + fname + "'e tıkla";
+        ImVec2 c((rectMin.x + rectMax.x) * 0.5f, (rectMin.y + rectMax.y) * 0.5f - 10.0f);
+        ImVec2 s1 = ImGui::CalcTextSize(l1.c_str());
+        ImVec2 s2 = ImGui::CalcTextSize(l2.c_str());
+        dl2->AddText(ImVec2(c.x - s1.x * 0.5f, c.y - s1.y - 8.0f), IM_COL32(215, 217, 225, 255), l1.c_str());
+        dl2->AddText(ImVec2(c.x - s2.x * 0.5f, c.y + 8.0f), IM_COL32(150, 152, 160, 255), l2.c_str());
+        // form dikdörtgesi etkisiz → yerleştirme/sürükleme hedefi olmasın
+        s_formPos = ImVec2(-10000.0f, -10000.0f);
+        s_formSize = ImVec2(0.0f, 0.0f);
+        return;   // tepsi + etkileşim yok (form görünmüyor)
+    }
     ImGuiWindowFlags flags = FormWinFlagsOf(m);
     ImVec2 formPos(rectMin.x + 40.0f, rectMin.y + 30.0f);
     s_formPos = formPos;
@@ -936,7 +953,11 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         if (availW > 200.0f && drawSz.x > availW) { drawSz.x = availW; s_formClamped = true; }
         if (availH > 200.0f && drawSz.y > availH) { drawSz.y = availH; s_formClamped = true; }
         ImGui::SetNextWindowSize(drawSz);
-        bool open = ImGui::Begin(title.c_str(), nullptr, flags);
+        // v7.6: başlık çubuğunda KÜÇÜK standart X düğmesi (üretilen Panel:YOK
+        // uygulamasındakiyle aynı). Tıklayınca form tasarım yüzeyinde kapanır —
+        // projeden SİLİNMEZ; Formlar panelinden tıklayınca yeniden açılır.
+        bool xopen = true;
+        bool open = ImGui::Begin(title.c_str(), &xopen, flags);
         if (open) {
             // menü (varsa) — üretilen kodla aynı Menus/Commands mantığı
             for (Ctrl* c : m.ctrls) if (c->type == "Menu") {
@@ -967,6 +988,10 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
             }
         }
         ImGui::End();
+        if (!xopen) {   // v7.6: X → formu yüzeyde kapat (Formlar panelinden yeniden açılır)
+            forms::SetViewClosed(forms::ActiveIndex(), true);
+            ui_editor::StatusUpdate(title + " tasarım yüzeyinde kapatildi — 'Formlar' panelinden yeniden acabilirsin");
+        }
         // Form her zaman canvas zemininin ÜSTÜNDE render edilsin:
         // ImGui pencere z-sırası odak/oluşturma sırasına göredir — formu
         // görüntü yığınının en öne taşı (host ızgarası/paneller örtmesin).

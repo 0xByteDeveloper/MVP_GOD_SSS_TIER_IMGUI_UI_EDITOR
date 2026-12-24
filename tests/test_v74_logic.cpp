@@ -116,9 +116,10 @@ int main() {
         CHECK(Contains(g, "virtual void Reset() {}"), "FormBase::Reset() sanal var");
         CHECK(Contains(g, "void Close()"), "FormBase::Close() (gizle+Reset) var");
         CHECK(Contains(g, "int DesignW = 430, DesignH = 460"), "DesignW/DesignH (tasarım boyutu) var");
-        CHECK(Contains(g, "bool OwnWindow = false"), "App::OwnWindow (Panel:VAR) var");
-        CHECK(Contains(g, "void (*HostResize)(int w, int h)"), "HostResize geri çağrısı var");
-        CHECK(Contains(g, "void SyncHost(FormBase* f)"), "SyncHost (geçişte pencereyi uyarla) var");
+        CHECK(Contains(g, "void (*HostFrame)(FormBase* f, float dtSec)"), "App::HostFrame (v7.6 kendi penceresi) var");
+        CHECK(Contains(g, "if (HostFrame) { HostFrame(f, dtSec); continue; }"), "Frame — HostFrame yolu var");
+        CHECK(!Contains(g, "SyncHost"), "v7.6: SyncHost kalıntısı yok (boyut kayması hatası gitti)");
+        CHECK(Contains(g, "inline void ApplyGodOpsTheme()"), "tema gövdeleri inline (bağlayıcı hatası yok)");
         CHECK(Contains(g, "IMOD::g_app->CloseForm"), "Global.h kullanım örneği CloseForm içerir");
     }
 
@@ -127,15 +128,15 @@ int main() {
     {
         std::string m = Slurp(JoinPathA(pd, "main.cpp"));
         CHECK(Contains(m, "IMOD::App app;"), "main.cpp IMOD kullanır");
-        CHECK(Contains(m, "app.OwnWindow = false;"), "varsayılan Panel: VAR (konak pencere, OwnWindow=false)");
+        CHECK(Contains(m, "app.HostFrame = g_ownWin ? HostFrameCB : nullptr;"), "varsayılan Panel: VAR (HostFrame=nullptr)");
         CHECK(Contains(m, "io.IniFilename = nullptr;"), "imgui.ini YOK — her açılışta tasarım boyutu");
-        CHECK(Contains(m, "static void HostResizeCB(int w, int h)"), "HostResizeCB tanımlı");
+        CHECK(Contains(m, "static void HostFrameCB(IMOD::FormBase* f, float dt)"), "HostFrameCB tanımlı (form başına pencere)");
         CHECK(Contains(m, "AdjustWindowRect(&appRect"), "pencere istemci alanı hesaplanır");
         CHECK(Contains(m, "RECT appRect = { 0, 0, 1280, 800 };"), "Panel:VAR → 1280x800 konak penceresi");
         CHECK(Contains(m, "form1.DesignW = 960;"), "form1.DesignW = 960 (tasarım)");
         CHECK(Contains(m, "form1.DesignH = 696;"), "form1.DesignH = 696");
         CHECK(Contains(m, "form1.Title = u8\"Form1\""), "form1.Title (Panel:VAR başlığı)");
-        CHECK(Contains(m, " fw=4"), "imza fw=4 (v7.5 panel düzeltmesi)");
+        CHECK(Contains(m, " fw=5"), "imza fw=5 (v7.6 kendi penceresi)");
         CHECK(Contains(m, " panel=1"), "imzada panel durumu (VAR=1)");
         CHECK(Contains(m, " startup=Form1"), "imzada açılış formu");
         CHECK(Contains(m, "L\"IMOD \xe2\x80\x94 Uygulama\""), "pencere başlığı 'IMOD — Uygulama'");
@@ -152,20 +153,23 @@ int main() {
         std::string st2, er2;
         CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #2 (Panel: YOK) ok");
         std::string m = Slurp(JoinPathA(pd, "main.cpp"));
-        CHECK(Contains(m, "app.OwnWindow = true;"), "OwnWindow=true (kendi penceresi)");
-        CHECK(Contains(m, "RECT appRect = { 0, 0, 960, 696 };"), "pencere İSTEMCİ ALANI = 960x696 (WYSIWYG!)");
-        CHECK(Contains(m, " panel=0"), "imza panel=0");
-        CHECK(Contains(m, "if (app.OwnWindow) app.SyncHost(&form1);"), "açılışta SyncHost çağrılır");
-        // v7.5 çerçevesiz pencere altyapısı:
-        CHECK(Contains(m, "WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX"), "çerçevesiz WS_POPUP stili");
-        CHECK(Contains(m, "WS_EX_APPWINDOW"), "görev çubuğu düğmesi (APPWINDOW)");
+        CHECK(Contains(m, "app.HostFrame = g_ownWin ? HostFrameCB : nullptr;"), "HostFrame bağlı (her form kendi penceresinde)");
+        // v7.6 form başına pencere altyapısı:
+        CHECK(Contains(m, "struct FormHost"), "FormHost (form başına pencere kaydı)");
+        CHECK(Contains(m, "static FormHost* HostEnsure(IMOD::FormBase* f)"), "HostEnsure — pencere yoksa AÇAR");
+        CHECK(Contains(m, "CreateWindowExW(WS_EX_APPWINDOW, g_wcName"), "form penceresi WS_EX_APPWINDOW");
+        CHECK(Contains(m, "case WM_CLOSE:"), "WM_CLOSE — formu kapatmak = o formu TAM kapatmak");
+        CHECK(Contains(m, "hh->form->Close();"), "WM_CLOSE → FormBase::Close (durum sıfırlanır)");
         CHECK(Contains(m, "case WM_NCHITTEST:"), "WM_NCHITTEST sürükleme desteği");
         CHECK(Contains(m, "return HTCAPTION;"), "başlık şeridi = HTCAPTION (sürükle)");
         CHECK(Contains(m, "return HTBOTTOMRIGHT;"), "sağ-alt köşe = boyutlandırma");
-        CHECK(Contains(m, "##imod_kapat"), "çerçevesiz pencerede X (kapat) düğmesi");
+        CHECK(!Contains(m, "##imod_kapat"), "v7.6: dev KIRMIZI X overlay YOK (yerine ImGui küçük X)");
         std::string f1 = Slurp(JoinPathA(pd, "Form1.cpp"));
         CHECK(Contains(f1, "ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);"),
-              "Panel:YOK — form TAM EKRAN (pencere=form)");
+              "Panel:YOK — form pencere MÜŞTERİ alanını doldurur");
+        CHECK(Contains(f1, "bool _open = true;"), "küçük X için p_open değişkeni");
+        CHECK(Contains(f1, ", &_open,"), "Begin p_open ile — ImGui KÜÇÜK standart X düğmesi");
+        CHECK(Contains(f1, "CloseForm(\"Form1\");"), "X → CloseForm (TAM kapatma, durum sıfırlanır)");
         CHECK(!Contains(f1, "ImGuiWindowFlags_NoTitleBar"),
               "Panel:YOK — ImGui başlık çubuğu VAR (sürükleme tutamacı)");
         CHECK(Contains(f1, "ImGuiWindowFlags_NoMove"),
@@ -185,7 +189,7 @@ int main() {
         std::string st2, er2;
         CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #3 (Panel: VAR) ok");
         std::string m = Slurp(JoinPathA(pd, "main.cpp"));
-        CHECK(Contains(m, "app.OwnWindow = false;"), "OwnWindow=false (konak panel)");
+        CHECK(Contains(m, " fw=5"), "imza fw=5 (yeni çerçeve sürümü)");
         CHECK(Contains(m, "RECT appRect = { 0, 0, 1280, 800 };"), "konak pencere 1280x800");
         std::string f1 = Slurp(JoinPathA(pd, "Form1.cpp"));
         CHECK(Contains(f1, "ImGuiCond_FirstUseEver"), "Panel:VAR — yüzen pencere boyutu FirstUseEver");

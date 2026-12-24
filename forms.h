@@ -15,6 +15,7 @@ struct FormEntry {
     std::string name;              // "Form1"
     Model model;                   // her formun kendi modeli + undo yığını
     bool parked = true;            // listede duruyor, tasarım yüzeyinde değil
+    bool viewClosed = false;       // v7.6: formun X ile tasarım yüzeyinde kapatılması (projeden SİLİNMEZ)
 };
 
 void Init();                       // tek boş Form1 ile başlat
@@ -32,6 +33,8 @@ std::string NewForm(const std::string& baseName = "");   // yeni ad döner
 void RenameActive(const std::string& newName);
 bool DeleteAt(int index);
 void SwitchTo(int index);          // aktif formu değiştir (aktif olana park/unpark)
+bool ViewClosed(int index);        // v7.6: form X ile tasarım yüzeyinde kapalı mı?
+void SetViewClosed(int index, bool);   // v7.6: X ile kapat / listeden tıklayınca yeniden aç
 
 // v7.4 — açılış formu (derlenince İLK açılacak form) + panel modu
 std::string StartupForm();                     // "" = listedeki ilk form

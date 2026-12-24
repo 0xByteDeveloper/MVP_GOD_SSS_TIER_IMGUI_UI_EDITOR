@@ -865,7 +865,9 @@ static void DrawFormList(ImVec2 min, ImVec2 max) {
         size_t nObj = ((int)i == forms::ActiveIndex()) ? g_model.ctrls.size() : f->model.ctrls.size();
         // v7.4: açılış formu YILDIZ ile işaretlenir (derlenince İLK bu form açılır)
         bool isStartup = ((int)i == forms::StartupIndex());
-        std::string line = (isStartup ? "\u2605 " : "") + f->name + "   (" + std::to_string(nObj) + " nesne)";
+        bool vclosed = forms::ViewClosed((int)i);   // v7.6: X ile yüzeyde kapatılmış
+        std::string line = (isStartup ? "\u2605 " : "") + f->name +
+                           (vclosed ? "   [y\303\274zeyde kapal\304\261]" : "   (" + std::to_string(nObj) + " nesne)");
         bool active = (int)i == forms::ActiveIndex();
         // 5. tur: seçili form mavi yerine KOYU GRI (siyaha yakın) — arka planla uyumlu;
         // seçilmeyen satır normal kalır. (Kullanıcı: "se\303\247ili olanda koyu gri yani
@@ -876,6 +878,8 @@ static void DrawFormList(ImVec2 min, ImVec2 max) {
             ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.160f, 0.160f, 0.160f, 1.00f));
         }
         if (ImGui::Selectable(line.c_str(), active)) forms::SwitchTo((int)i);
+        if (vclosed && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Bu form tasarım yüzeyinde X ile kapatılmış (proje DOSYASINDA duruyor)\nTıkla — yüzeyde yeniden açılır");
         if (isStartup && ImGui::IsItemHovered())
             ImGui::SetTooltip("A\303\247\304\261l\304\261\305\237 formu — derlenince uygulama \304\260LK bu formu g\303\266sterir");
         // v7.4: sağ tık → bu formu açılış formu yap / geri al
@@ -1811,11 +1815,11 @@ void Draw(EditorState* es, ImGuiIO& io) {
                 g_modelDirty = true;      // otomatik senkron main.cpp + Render'lar\304\261 yenilesin
                 s_status = forms::PanelApp()
                     ? "Panel: VAR \342\200\224 formlar 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen pencereler (klasik mod)"
-                    : "Panel: YOK \342\200\224 \303\247er\303\247eve yok: form KEND\304\260 ImGui penceresiyle masa\303\274st\303\274nde a\303\247\304\261l\304\261r; ba\305\237l\304\261k \303\247ubu\304\237undan ekranda serbest s\303\274r\303\274klenir";
+                    : "Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde: ShowForm YEN\304\260 pencere a\303\247ar, k\303\274\303\247\303\274k X formu TAM kapat\304\261r";
             }
             if (!panelOn) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod \342\200\224 paneli Windows \303\247er\303\247evesinden, formu panel \304\260\303\207\304\260NDE s\303\274r\303\274klersin)\nYOK = \303\247er\303\247eve YOK: form KEND\304\260 ImGui penceresiyle masa\303\274st\303\274nde a\303\247\304\261l\304\261r (tasar\304\261m boyutunda) \342\200\224 ba\305\237l\304\261k \303\247ubu\304\237undan ekranda istedi\304\237in gibi s\303\274r\303\274klenir\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
+                ImGui::SetTooltip("VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod)\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde:\n  \342\200\242 ShowForm(\"Form2\") \342\206\222 Form2 YEN\304\260 pencere olarak a\303\247\304\261l\304\261r (Form1 a\303\247\304\261k kal\304\261r, boyutlar kar\304\261\305\237maz)\n  \342\200\242 Ba\305\237l\304\261k \303\247ubu\304\237undan serbest s\303\274r\303\274klenir, kenarlardan boyutlan\304\261r\n  \342\200\242 K\303\274\303\247\303\274k X d\303\274\304\237mesi formu TAM kapat\304\261r (CloseForm); t\303\274m\303\274 kapan\304\261nca uygulama biter\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
         }
         ToolbarSep();
         ImGui::Text("%s | %s | motor: %s | \303\274retim: %s",

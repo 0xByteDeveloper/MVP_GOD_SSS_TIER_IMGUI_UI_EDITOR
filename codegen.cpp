@@ -588,16 +588,22 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
     // boyutlanır — WM_NCHITTEST). GotoForm'da main.cpp pencereyi TASARIM boyutuna uyarlar.
     // "Panel: VAR" → 'IMOD — Uygulama' konak penceresi İÇİNDE yüzen ImGui penceresi
     // (klasik mod) — tasarım boyutuyla açılır, panel içinde serbest taşınır.
-    const bool ownWin = !forms::PanelApp();   // v7.5: VAR = konak panel VAR; YOK = kendi penceresi
+    const bool ownWin = !forms::PanelApp();   // v7.6: VAR = konak panel; YOK = kendi penceresi
     if (ownWin) {
+        // v7.6 "Panel: YOK" → HER FORM kendi çerçevesiz penceresinde (main.cpp
+        // pencereyi açar; ImGui penceresi müşteri alanını doldurur). Başlık çubuğu
+        // pencereyi TAŞIR (WM_NCHITTEST), KÜÇÜK standart X düğmesi formu TAM
+        // kapatır (CloseForm — durum sıfırlanır). "Panel: VAR" → konak penceresi
+        // İÇİNDE yüzen ImGui penceresi (klasik mod).
         std::string ownFlags = flags;
         if (ownFlags != "0") {
             size_t bar = ownFlags.find('|');
             ownFlags = (bar == std::string::npos) ? "" : ownFlags.substr(bar + 1);   // "0 | X" → "X"
         } else ownFlags.clear();
+        o << "    bool _open = true;   // v7.6: X düğmesi (ImGui'nin küçük standart kapatması)\n";
         o << "    ImGui::SetNextWindowPos(ImVec2(0, 0));\n";
         o << "    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);\n";
-        o << "    if (!ImGui::Begin(u8\"" << EscCppUtf8(title) << "\", nullptr, "
+        o << "    if (!ImGui::Begin(u8\"" << EscCppUtf8(title) << "\", &_open, "
           << (ownFlags.empty() ? std::string("") : ownFlags + " | ")
           << "ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | "
              "ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus)) { ImGui::End();\n";
@@ -616,6 +622,8 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
     o << "    ImGui::End();\n";
     if (_nStyleVar > 0) o << "    ImGui::PopStyleVar(" << _nStyleVar << ");\n";
     if (_nStyleCol > 0) o << "    ImGui::PopStyleColor(" << _nStyleCol << ");\n";
+    if (ownWin)
+        o << "    if (!_open) IMOD::g_app->CloseForm(\"" << formName << "\");   // v7.6: X → TAM kapatma (durum sıfırlanır)\n";
     o << "}\n";
     o << "//== IMGOD:INIT-END\n\n";
     // olay işleyicileri — v7.1: eski dosyada gövde VARSA olduğu gibi korunur
@@ -1268,6 +1276,8 @@ struct Timer {
 //                                     açıldığında tasarım durumundan başlar
 //                                     (TextBox'a yazdığın yazı SİLİNİR)
 //   IMOD::g_app->Find("Form2");      → FormBase* (İŞARETÇİ döner, integer değil!)
+// v7.6 "Panel: YOK" → HER FORM kendi penceresinde: ShowForm yeni pencere açar,
+//   başlıktaki küçük X düğmesi CloseForm ile aynı işi yapar (TAM kapatma).
 //                                     kendi tipine çevirip kontrollere erişirsin:
 //                                       Form2* f2 = (Form2*)IMOD::g_app->Find("Form2");
 //                                       if (f2) f2->textBox1.Value = u8"selam";
@@ -1295,20 +1305,17 @@ struct FormBase {
 };
 struct App {
     std::vector<FormBase*> Forms;
-    // v7.5 "Panel: YOK" — form kendi ÇERÇEVESİZ penceresinde: geçişte pencereyi
-    // formun tasarım boyutuna/başlığına uyarlar (main.cpp bağlar)
-    bool OwnWindow = false;
-    void (*HostResize)(int w, int h) = nullptr;
-    void (*HostTitle)(const char* t) = nullptr;
+    // v7.6 "Panel: YOK" — main.cpp bağlar: HER FORM kendi çerçevesiz penceresinde
+    // çizilir. Bu geri çağrı formun TÜM karesini yönetir (pencere açma, OnLoad,
+    // Timer, Render, çizim + sunum) — doğru ImGui bağlamı aktifken çalışır.
+    // nullptr = "Panel: VAR" (klasik konak pencere: formlar paylaşılan çerçevede
+    // yüzen ImGui pencereleridir). ShowForm("Form2") → YOK modunda YENİ pencere.
+    void (*HostFrame)(FormBase* f, float dtSec) = nullptr;
     void Register(FormBase* f) { Forms.push_back(f); }
-    void SyncHost(FormBase* f) {              // Panel:YOK — pencereyi forma uydur
-        if (!OwnWindow || !f) return;
-        if (HostResize) HostResize(f->DesignW, f->DesignH);
-        if (HostTitle)  HostTitle(f->Title && *f->Title ? f->Title : f->Name);
-    }
     void Frame(float dtSec) {
         for (auto* f : Forms) {
             if (!f->Visible) continue;
+            if (HostFrame) { HostFrame(f, dtSec); continue; }   // v7.6: kendi penceresi
             if (!f->Loaded) { f->OnLoad(); f->Loaded = true; }
             f->TickTimers(dtSec);
             f->Render();
@@ -1321,7 +1328,7 @@ struct App {
         for (auto* f : Forms) if (f->Name && strcmp(f->Name, name) == 0) return f;
         return nullptr;
     }
-    void ShowForm(const char* name) { FormBase* f = Find(name); if (f) { f->Show(); SyncHost(f); } }
+    void ShowForm(const char* name) { FormBase* f = Find(name); if (f) f->Show(); }   // v7.6: YOK modunda YENİ pencere açar
     void HideForm(const char* name) { FormBase* f = Find(name); if (f) f->Hide(); }
     // v7.4 — TAM kapatma: gizler + tasarım durumuna sıfırlar (TextBox yazısı,
     // CheckBox durumu... silinir; bir daha Show/ShowForm/GotoForm ile açılınca
@@ -1333,7 +1340,6 @@ struct App {
         FormBase* f = Find(name); if (!f) return;
         for (auto* o : Forms) if (o != f) o->Hide();
         f->Show();
-        SyncHost(f);
     }
 };
 extern App* g_app;
@@ -1368,9 +1374,154 @@ inline void SetupFonts() {
 }
 
 // —— tema paletleri (üretilen kod ile aynı isimler) ---------------------------
+// v7.6: GÖVDELER de burada (inline). Neden: (1) v7.5'e kadar yalnız bildirim
+// vardı → GOD OPS/Midnight/AmmoTan seçilince bağlayıcı "undefined reference"
+// verirdi; (2) "Panel: YOK" modunda her form penceresi KENDİ ImGui bağlamını
+// açar — tema her bağlamda yeniden uygulanabilir olmalı.
 void ApplyGodOpsTheme();
 void ApplyMidnightSteelTheme();
 void ApplyAmmoTanTheme();
+
+// GOD OPS — fosfor yeşili komuta konsolu
+inline void ApplyGodOpsTheme() {
+    ImGuiStyle& s = ImGui::GetStyle();
+    s.WindowRounding = 3.0f;
+    s.FrameRounding = 2.0f;
+    s.GrabRounding = 2.0f;
+    s.ScrollbarRounding = 3.0f;
+    s.TabRounding = 3.0f;
+    s.WindowBorderSize = 1.0f;
+    s.FrameBorderSize = 1.0f;
+    ImVec4* c = s.Colors;
+    c[ImGuiCol_Text]                   = ImVec4(0.80f, 1.00f, 0.80f, 1.00f);
+    c[ImGuiCol_TextDisabled]           = ImVec4(0.40f, 0.60f, 0.40f, 1.00f);
+    c[ImGuiCol_WindowBg]               = ImVec4(0.030f, 0.060f, 0.040f, 0.96f);
+    c[ImGuiCol_ChildBg]                = ImVec4(0.040f, 0.080f, 0.050f, 1.00f);
+    c[ImGuiCol_PopupBg]                = ImVec4(0.020f, 0.050f, 0.030f, 0.98f);
+    c[ImGuiCol_Border]                 = ImVec4(0.25f, 0.55f, 0.30f, 0.60f);
+    c[ImGuiCol_BorderShadow]           = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+    c[ImGuiCol_FrameBg]               = ImVec4(0.060f, 0.130f, 0.080f, 1.00f);
+    c[ImGuiCol_FrameBgHovered]         = ImVec4(0.100f, 0.200f, 0.120f, 1.00f);
+    c[ImGuiCol_FrameBgActive]          = ImVec4(0.140f, 0.280f, 0.160f, 1.00f);
+    c[ImGuiCol_TitleBg]                = ImVec4(0.040f, 0.090f, 0.050f, 1.00f);
+    c[ImGuiCol_TitleBgActive]          = ImVec4(0.070f, 0.150f, 0.090f, 1.00f);
+    c[ImGuiCol_TitleBgCollapsed]       = ImVec4(0.030f, 0.060f, 0.040f, 0.60f);
+    c[ImGuiCol_MenuBarBg]              = ImVec4(0.040f, 0.080f, 0.050f, 1.00f);
+    c[ImGuiCol_ScrollbarBg]            = ImVec4(0.030f, 0.060f, 0.040f, 0.60f);
+    c[ImGuiCol_ScrollbarGrab]          = ImVec4(0.180f, 0.380f, 0.220f, 1.00f);
+    c[ImGuiCol_ScrollbarGrabHovered]   = ImVec4(0.240f, 0.480f, 0.280f, 1.00f);
+    c[ImGuiCol_ScrollbarGrabActive]    = ImVec4(0.300f, 0.600f, 0.340f, 1.00f);
+    c[ImGuiCol_CheckMark]              = ImVec4(0.50f, 1.00f, 0.55f, 1.00f);
+    c[ImGuiCol_SliderGrab]             = ImVec4(0.320f, 0.640f, 0.360f, 1.00f);
+    c[ImGuiCol_SliderGrabActive]       = ImVec4(0.420f, 0.840f, 0.470f, 1.00f);
+    c[ImGuiCol_Button]                 = ImVec4(0.090f, 0.190f, 0.110f, 1.00f);
+    c[ImGuiCol_ButtonHovered]           = ImVec4(0.140f, 0.280f, 0.160f, 1.00f);
+    c[ImGuiCol_ButtonActive]           = ImVec4(0.200f, 0.400f, 0.230f, 1.00f);
+    c[ImGuiCol_Header]                 = ImVec4(0.080f, 0.170f, 0.100f, 1.00f);
+    c[ImGuiCol_HeaderHovered]           = ImVec4(0.130f, 0.260f, 0.150f, 1.00f);
+    c[ImGuiCol_HeaderActive]           = ImVec4(0.180f, 0.360f, 0.210f, 1.00f);
+    c[ImGuiCol_Separator]              = ImVec4(0.25f, 0.55f, 0.30f, 0.50f);
+    c[ImGuiCol_SeparatorHovered]       = ImVec4(0.350f, 0.700f, 0.400f, 0.78f);
+    c[ImGuiCol_SeparatorActive]         = ImVec4(0.450f, 0.900f, 0.500f, 1.00f);
+    c[ImGuiCol_ResizeGrip]              = ImVec4(0.25f, 0.55f, 0.30f, 0.25f);
+    c[ImGuiCol_ResizeGripHovered]       = ImVec4(0.350f, 0.700f, 0.400f, 0.67f);
+    c[ImGuiCol_ResizeGripActive]        = ImVec4(0.450f, 0.900f, 0.500f, 0.95f);
+    c[ImGuiCol_Tab]                     = ImVec4(0.070f, 0.150f, 0.090f, 1.00f);
+    c[ImGuiCol_TabHovered]              = ImVec4(0.150f, 0.300f, 0.170f, 1.00f);
+    c[ImGuiCol_TabSelected]            = ImVec4(0.110f, 0.230f, 0.130f, 1.00f);
+    c[ImGuiCol_TabDimmed]              = ImVec4(0.050f, 0.100f, 0.060f, 1.00f);
+    c[ImGuiCol_TabDimmedSelected]      = ImVec4(0.080f, 0.170f, 0.100f, 1.00f);
+    c[ImGuiCol_PlotLines]               = ImVec4(0.50f, 1.00f, 0.55f, 1.00f);
+    c[ImGuiCol_PlotLinesHovered]        = ImVec4(0.70f, 1.00f, 0.75f, 1.00f);
+    c[ImGuiCol_PlotHistogram]           = ImVec4(0.320f, 0.640f, 0.360f, 1.00f);
+    c[ImGuiCol_PlotHistogramHovered]    = ImVec4(0.420f, 0.840f, 0.470f, 1.00f);
+    c[ImGuiCol_TableHeaderBg]           = ImVec4(0.060f, 0.130f, 0.080f, 1.00f);
+    c[ImGuiCol_TableBorderStrong]       = ImVec4(0.25f, 0.55f, 0.30f, 0.50f);
+    c[ImGuiCol_TableBorderLight]        = ImVec4(0.20f, 0.45f, 0.25f, 0.30f);
+    c[ImGuiCol_TextSelectedBg]          = ImVec4(0.180f, 0.400f, 0.220f, 0.45f);
+    c[ImGuiCol_DragDropTarget]          = ImVec4(0.450f, 0.900f, 0.500f, 0.90f);
+}
+// Midnight Steel — koyu çelik mavi
+inline void ApplyMidnightSteelTheme() {
+    ImGuiStyle& s = ImGui::GetStyle();
+    s.WindowRounding = 6.0f;
+    s.FrameRounding = 4.0f;
+    s.GrabRounding = 4.0f;
+    s.ScrollbarRounding = 6.0f;
+    s.TabRounding = 4.0f;
+    s.WindowBorderSize = 1.0f;
+    ImVec4* c = s.Colors;
+    c[ImGuiCol_Text]                   = ImVec4(0.86f, 0.92f, 1.00f, 1.00f);
+    c[ImGuiCol_TextDisabled]           = ImVec4(0.48f, 0.55f, 0.66f, 1.00f);
+    c[ImGuiCol_WindowBg]               = ImVec4(0.070f, 0.090f, 0.140f, 0.97f);
+    c[ImGuiCol_ChildBg]                = ImVec4(0.090f, 0.110f, 0.170f, 1.00f);
+    c[ImGuiCol_PopupBg]                = ImVec4(0.050f, 0.070f, 0.120f, 0.98f);
+    c[ImGuiCol_Border]                 = ImVec4(0.30f, 0.38f, 0.55f, 0.60f);
+    c[ImGuiCol_FrameBg]               = ImVec4(0.120f, 0.150f, 0.230f, 1.00f);
+    c[ImGuiCol_FrameBgHovered]         = ImVec4(0.180f, 0.220f, 0.340f, 1.00f);
+    c[ImGuiCol_FrameBgActive]          = ImVec4(0.230f, 0.280f, 0.430f, 1.00f);
+    c[ImGuiCol_TitleBg]                = ImVec4(0.080f, 0.100f, 0.160f, 1.00f);
+    c[ImGuiCol_TitleBgActive]          = ImVec4(0.130f, 0.160f, 0.250f, 1.00f);
+    c[ImGuiCol_MenuBarBg]              = ImVec4(0.090f, 0.110f, 0.170f, 1.00f);
+    c[ImGuiCol_CheckMark]              = ImVec4(0.55f, 0.75f, 1.00f, 1.00f);
+    c[ImGuiCol_SliderGrab]             = ImVec4(0.45f, 0.60f, 0.95f, 1.00f);
+    c[ImGuiCol_SliderGrabActive]       = ImVec4(0.60f, 0.75f, 1.00f, 1.00f);
+    c[ImGuiCol_Button]                 = ImVec4(0.150f, 0.185f, 0.290f, 1.00f);
+    c[ImGuiCol_ButtonHovered]           = ImVec4(0.220f, 0.270f, 0.420f, 1.00f);
+    c[ImGuiCol_ButtonActive]           = ImVec4(0.300f, 0.370f, 0.560f, 1.00f);
+    c[ImGuiCol_Header]                 = ImVec4(0.140f, 0.170f, 0.260f, 1.00f);
+    c[ImGuiCol_HeaderHovered]           = ImVec4(0.200f, 0.240f, 0.380f, 1.00f);
+    c[ImGuiCol_HeaderActive]           = ImVec4(0.260f, 0.310f, 0.480f, 1.00f);
+    c[ImGuiCol_Tab]                     = ImVec4(0.120f, 0.150f, 0.240f, 1.00f);
+    c[ImGuiCol_TabHovered]              = ImVec4(0.230f, 0.280f, 0.440f, 1.00f);
+    c[ImGuiCol_TabSelected]             = ImVec4(0.180f, 0.220f, 0.350f, 1.00f);
+    c[ImGuiCol_TabDimmed]              = ImVec4(0.100f, 0.120f, 0.190f, 1.00f);
+    c[ImGuiCol_TabDimmedSelected]      = ImVec4(0.140f, 0.170f, 0.270f, 1.00f);
+    c[ImGuiCol_PlotLines]               = ImVec4(0.55f, 0.75f, 1.00f, 1.00f);
+    c[ImGuiCol_PlotHistogram]           = ImVec4(0.45f, 0.60f, 0.95f, 1.00f);
+    c[ImGuiCol_TableHeaderBg]           = ImVec4(0.110f, 0.140f, 0.220f, 1.00f);
+    c[ImGuiCol_TextSelectedBg]          = ImVec4(0.260f, 0.320f, 0.500f, 0.45f);
+}
+// Ammo Tan — askeri haki/kum
+inline void ApplyAmmoTanTheme() {
+    ImGuiStyle& s = ImGui::GetStyle();
+    s.WindowRounding = 2.0f;
+    s.FrameRounding = 2.0f;
+    s.GrabRounding = 2.0f;
+    s.TabRounding = 2.0f;
+    s.FrameBorderSize = 1.0f;
+    ImVec4* c = s.Colors;
+    c[ImGuiCol_Text]                   = ImVec4(0.88f, 0.84f, 0.74f, 1.00f);
+    c[ImGuiCol_TextDisabled]           = ImVec4(0.55f, 0.51f, 0.42f, 1.00f);
+    c[ImGuiCol_WindowBg]               = ImVec4(0.130f, 0.120f, 0.090f, 0.97f);
+    c[ImGuiCol_ChildBg]                = ImVec4(0.160f, 0.150f, 0.110f, 1.00f);
+    c[ImGuiCol_PopupBg]                = ImVec4(0.110f, 0.100f, 0.080f, 0.98f);
+    c[ImGuiCol_Border]                 = ImVec4(0.45f, 0.42f, 0.30f, 0.70f);
+    c[ImGuiCol_FrameBg]               = ImVec4(0.210f, 0.195f, 0.150f, 1.00f);
+    c[ImGuiCol_FrameBgHovered]         = ImVec4(0.280f, 0.260f, 0.200f, 1.00f);
+    c[ImGuiCol_FrameBgActive]          = ImVec4(0.350f, 0.325f, 0.250f, 1.00f);
+    c[ImGuiCol_TitleBg]                = ImVec4(0.170f, 0.155f, 0.120f, 1.00f);
+    c[ImGuiCol_TitleBgActive]          = ImVec4(0.240f, 0.220f, 0.170f, 1.00f);
+    c[ImGuiCol_MenuBarBg]              = ImVec4(0.170f, 0.155f, 0.120f, 1.00f);
+    c[ImGuiCol_CheckMark]              = ImVec4(0.95f, 0.80f, 0.40f, 1.00f);
+    c[ImGuiCol_SliderGrab]             = ImVec4(0.750f, 0.640f, 0.360f, 1.00f);
+    c[ImGuiCol_SliderGrabActive]       = ImVec4(0.950f, 0.800f, 0.450f, 1.00f);
+    c[ImGuiCol_Button]                 = ImVec4(0.230f, 0.215f, 0.165f, 1.00f);
+    c[ImGuiCol_ButtonHovered]           = ImVec4(0.320f, 0.295f, 0.220f, 1.00f);
+    c[ImGuiCol_ButtonActive]           = ImVec4(0.430f, 0.395f, 0.290f, 1.00f);
+    c[ImGuiCol_Header]                 = ImVec4(0.220f, 0.205f, 0.155f, 1.00f);
+    c[ImGuiCol_HeaderHovered]           = ImVec4(0.310f, 0.285f, 0.210f, 1.00f);
+    c[ImGuiCol_HeaderActive]           = ImVec4(0.400f, 0.365f, 0.270f, 1.00f);
+    c[ImGuiCol_Tab]                     = ImVec4(0.200f, 0.185f, 0.140f, 1.00f);
+    c[ImGuiCol_TabHovered]              = ImVec4(0.330f, 0.305f, 0.230f, 1.00f);
+    c[ImGuiCol_TabSelected]             = ImVec4(0.270f, 0.250f, 0.185f, 1.00f);
+    c[ImGuiCol_TabDimmed]              = ImVec4(0.170f, 0.155f, 0.120f, 1.00f);
+    c[ImGuiCol_TabDimmedSelected]      = ImVec4(0.220f, 0.205f, 0.155f, 1.00f);
+    c[ImGuiCol_PlotLines]               = ImVec4(0.95f, 0.80f, 0.40f, 1.00f);
+    c[ImGuiCol_PlotHistogram]           = ImVec4(0.750f, 0.640f, 0.360f, 1.00f);
+    c[ImGuiCol_TableHeaderBg]           = ImVec4(0.190f, 0.175f, 0.135f, 1.00f);
+    c[ImGuiCol_TextSelectedBg]          = ImVec4(0.400f, 0.365f, 0.270f, 0.45f);
+}
 
 } // namespace IMOD
 // v7.4: IGOD → IMOD yeniden adlandırma — eski kodunuz (IGOD::g_app->...)
@@ -1389,6 +1540,8 @@ R"MAINDX11(// main.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 11)
 #include "imgui/backends/imgui_impl_win32.h"
 #include "imgui/backends/imgui_impl_dx11.h"
 #include <d3d11.h>
+#include <dxgi.h>   // v7.6: form başına ek takas zinciri (IDXGIFactory)
+#include <dxgi.h>   // v7.6: form başına ek takas zinciri (IDXGIFactory)
 #include <tchar.h>
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -1432,21 +1585,69 @@ static void CleanupDevice() {
     if (g_ctx) { g_ctx->Release(); g_ctx = nullptr; }
     if (g_dev) { g_dev->Release(); g_dev = nullptr; }
 }
-// v7.5 "Panel: YOK" — çerçevesiz pencere hit-testi: ImGui başlık şeridi =
-// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst X düğmesi = ImGui'de.
-// "Panel: VAR" (konak pencere) modunda hiçbiri aktif değil (varsayılan akış).
-static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (form kendi penceresi)
-static int  g_titleBarH = 29;           // her karede ImGui stilinden güncellenir
+// v7.6 "Panel: YOK" — HER FORM KENDİ ÇERÇEVESİZ PENCERESİNDE:
+//   ShowForm("Form2") → Form2 YENİ bir masaüstü penceresi olarak açılır
+//   (Form1 açık kalır — iki ayrı pencere, boyutlar KARIŞMAZ). Her form
+//   penceresi: WS_POPUP (çerçeve yok) + kendi takas zinciri/cihazı + kendi
+//   ImGui bağlamı. ImGui başlık çubuğu pencereyi TAŞIR (WM_NCHITTEST →
+//   HTCAPTION), kenarlardan boyutlanır, ImGui'nin KÜÇÜK standart X düğmesi
+//   formu TAM kapatır (CloseForm — durum sıfırlanır). Tüm formlar kapanınca
+//   uygulama biter. "Panel: VAR" (varsayılan) → tek 'IMOD — Uygulama' konak
+//   penceresi (klasik mod — bu hiçbir şey aktif değil).
+static const wchar_t* g_wcName = L"IMODApp";
+static HINSTANCE g_hInst = nullptr;
+
+static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (formlar kendi penceresinde)
+struct FormHost {
+    IMOD::FormBase* form = nullptr;
+    HWND hwnd = nullptr;
+    DWORD style = 0;
+    IDXGISwapChain* swap = nullptr;          // bu pencerenin takas zinciri
+    ID3D11RenderTargetView* rtv = nullptr;
+    ImGuiContext* ctx = nullptr;             // bu formun ImGui bağlamı
+    UINT rw = 0, rh = 0;                     // bekleyen yeniden boyutlandırma
+    int titleBarH = 29;                      // WM_NCHITTEST sürükleme şeridi
+};
+static void HostCreateRTV(FormHost& h) {
+    ID3D11Texture2D* back = nullptr;
+    if (h.swap) h.swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    if (back) { g_dev->CreateRenderTargetView(back, nullptr, &h.rtv); back->Release(); }
+}
+static void HostCleanupRTV(FormHost& h) { if (h.rtv) { h.rtv->Release(); h.rtv = nullptr; } }
+
+static std::vector<FormHost*> g_hosts;
+static FormHost* HostByHwnd(HWND h) { for (auto* p : g_hosts) if (p->hwnd == h) return p; return nullptr; }
+static FormHost* HostByForm(IMOD::FormBase* f) { for (auto* p : g_hosts) if (p->form == f) return p; return nullptr; }
+
+static std::wstring HostUtf8ToWide(const char* s) {
+    std::wstring o; if (!s) return o;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        unsigned cp = c; int extra = 0;
+        if (c >= 0xF0) { cp = c & 0x07; extra = 3; }
+        else if (c >= 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if (c >= 0xC0) { cp = c & 0x1F; extra = 1; }
+        for (int i = 0; i < extra && *s; i++) { cp = (cp << 6) | ((unsigned char)*s++ & 0x3F); }
+        if (cp < 0x10000) o += (wchar_t)cp;
+        else { cp -= 0x10000; o += (wchar_t)(0xD800 + (cp >> 10)); o += (wchar_t)(0xDC00 + (cp & 0x3FF)); }
+    }
+    return o;
+}
+
+// v7.6 — çerçevesiz hit-test (form penceresi başına): ImGui başlık şeridi =
+// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst köşe (ImGui'nin küçük
+// X düğmesi) = istemci — tıklama ImGui'e gitsin.
 static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
+    FormHost* h = HostByHwnd(hWnd);
+    int tbh = h ? h->titleBarH : 29;
     POINT pt = { (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam) };
     ScreenToClient(hWnd, &pt);
     RECT rc; GetClientRect(hWnd, &rc);
     if (pt.x < rc.left || pt.x >= rc.right || pt.y < rc.top || pt.y >= rc.bottom)
         return HTNOWHERE;
-    // X (kapat) düğmesi alanı — ImGui overlay penceresi tıklamayı alsın
-    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < g_titleBarH - 4)
-        return HTCLIENT;
-    const int E = 6, G = 20;            // kenar kalınlığı / sağ-alt köşe tutamağı
+    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < tbh - 4)
+        return HTCLIENT;                    // X (kapat) düğmesi alanı → ImGui
+    const int E = 6, G = 20;                // kenar kalınlığı / sağ-alt tutamağı
     if (pt.x >= rc.right - G && pt.y >= rc.bottom - G) return HTBOTTOMRIGHT;
     bool l = pt.x < rc.left + E, r = pt.x >= rc.right - E;
     bool t = pt.y < rc.top + E,  b = pt.y >= rc.bottom - E;
@@ -1459,38 +1660,133 @@ static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
         if (b) return HTBOTTOM;
         return l ? HTLEFT : HTRIGHT;
     }
-    if (pt.y < g_titleBarH) return HTCAPTION;   // ImGui başlık şeridi → pencereyi TAŞI
+    if (pt.y < tbh) return HTCAPTION;       // ImGui başlık şeridi → pencereyi TAŞI
     return HTCLIENT;
 }
-LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
+// form penceresi oluştur (form ilk kez görünür olduğunda) — pencere + cihaz
+// nesneleri + ImGui bağlamı (fontlar/tema bağlam başına uygulanır)
+static FormHost* HostEnsure(IMOD::FormBase* f) {
+    FormHost* e = HostByForm(f);
+    if (e) return e;
+    if (!g_dev || !g_ctx) return nullptr;
+    FormHost* h = new FormHost();
+    h->form = f;
+    h->style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+    int w = f->DesignW > 0 ? f->DesignW : 430;
+    int ht = f->DesignH > 0 ? f->DesignH : 460;
+    RECT wr = { 0, 0, w, ht };
+    AdjustWindowRect(&wr, h->style, FALSE);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int idx = (int)g_hosts.size();
+    int x = (sw - ww) / 2, y = (sh - wh) / 2;                            // ilk form: ortala
+    if (idx > 0) { x = 60 + (idx % 12) * 36; y = 60 + (idx % 12) * 36; } // sonrakiler: basamaklı
+    if (x < 0) x = 0; if (y < 0) y = 0;
+    const char* t8 = (f->Title && *f->Title) ? f->Title : f->Name;
+    h->hwnd = CreateWindowExW(WS_EX_APPWINDOW, g_wcName, HostUtf8ToWide(t8).c_str(), h->style,
+                              x, y, ww, wh, nullptr, nullptr, g_hInst, nullptr);
+    if (!h->hwnd) { delete h; return nullptr; }
+    // takas zinciri: PAYLAŞILAN D3D cihazı üzerinde ek zincir (aynı fabrika)
+    DXGI_SWAP_CHAIN_DESC scd = {};
+    scd.BufferCount = 2;
+    scd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    scd.OutputWindow = h->hwnd;
+    scd.SampleDesc.Count = 1;
+    scd.Windowed = TRUE;
+    scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    IDXGIDevice* dxgiDev = nullptr; IDXGIAdapter* ad = nullptr; IDXGIFactory* fac = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(g_dev->QueryInterface(IID_PPV_ARGS(&dxgiDev))) &&
+        SUCCEEDED(dxgiDev->GetAdapter(&ad)) &&
+        SUCCEEDED(ad->GetParent(IID_PPV_ARGS(&fac))))
+        ok = SUCCEEDED(fac->CreateSwapChain(g_dev, &scd, &h->swap));
+    if (dxgiDev) dxgiDev->Release();
+    if (ad) ad->Release();
+    if (fac) fac->Release();
+    if (!ok || !h->swap) { DestroyWindow(h->hwnd); delete h; return nullptr; }
+    HostCreateRTV(*h);
+    h->ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(h->ctx);
+    IMOD::SetupFonts();                     // fonts/DejaVu*.ttf — bağlam başına
+    ImGuiIO& hio = ImGui::GetIO(); (void)hio;
+    hio.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    hio.IniFilename = nullptr;              // imgui.ini YOK → TASARIM boyutu
+    __THEMECALL__
+    ImGui_ImplWin32_Init(h->hwnd);
+    ImGui_ImplDX11_Init(g_dev, g_ctx);
+    g_hosts.push_back(h);
+    ShowWindow(h->hwnd, SW_SHOW);
+    UpdateWindow(h->hwnd);
+    return h;
+}LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // v7.6: her form penceresi KENDİ ImGui bağlamına konuşur — işlemden SONRA
+    // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
+    // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
+    FormHost* hh = HostByHwnd(hWnd);
+    ImGuiContext* _prevCtx = nullptr;
+    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
+    if (_handled) return true;
     switch (msg) {
     case WM_SIZE:
         if (wParam == SIZE_MINIMIZED) return 0;
-        g_rw = LOWORD(lParam); g_rh = HIWORD(lParam);
+        if (hh) { hh->rw = LOWORD(lParam); hh->rh = HIWORD(lParam); }
+        else { g_rw = LOWORD(lParam); g_rh = HIWORD(lParam); }
         return 0;
-    case WM_NCHITTEST:   // v7.5 "Panel: YOK": çerçevesiz sürükle/boyutlandır
-        if (g_ownWin) return NcHitTest(hWnd, lParam);
+    case WM_GETMINMAXINFO:                  // v7.6: form penceresi aşırı küçülmesin
+        if (hh) { MINMAXINFO* mmi = (MINMAXINFO*)lParam; mmi->ptMinTrackSize.x = 140; mmi->ptMinTrackSize.y = 100; return 0; }
+        break;
+    case WM_CLOSE:                          // v7.6: formu kapatmak = O formu TAM kapatmak
+        if (hh && hh->form) { hh->form->Close(); return 0; }
+        break;                              // konak pencere → varsayılan akış
+    case WM_NCHITTEST:                      // v7.6 "Panel: YOK": çerçevesiz sürükle/boyutlandır
+        if (g_ownWin && hh) return NcHitTest(hWnd, lParam);
         break;
     case WM_SYSCOMMAND:
         if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
         break;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY:
+        if (!g_ownWin || !hh) PostQuitMessage(0);   // konak yok edildi → çıkış
+        return 0;
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
 static HWND g_mainHwnd = nullptr;
-// v7.5 "Panel: YOK": GotoForm/ShowForm geçişinde çerçevesiz pencereyi formun
-// TASARIM boyutuna uyarlar; başlık = formun Text'i (görev çubuğu)
-static void HostResizeCB(int w, int h) {
-    if (!g_mainHwnd || w <= 0 || h <= 0) return;
-    RECT wr = { 0, 0, w, h };
-    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
-    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
-                 SWP_NOMOVE | SWP_NOZORDER);
+static ImGuiContext* g_mainCtx = nullptr;   // konak pencerenin ImGui bağlamı (Panel:YOK'ta gizli)
+
+// v7.6 "Panel: YOK": App::Frame bu işlevi çağırır — form KENDİ penceresinde
+// çizilir (pencere yoksa açılır). OnLoad/Timer'lar da DOĞRU ImGui bağlamı
+// aktifken burada çalışır.
+static void HostFrameCB(IMOD::FormBase* f, float dt) {
+    FormHost* h = HostEnsure(f);
+    if (!h) return;
+    ImGui::SetCurrentContext(h->ctx);
+    if (h->rw != 0 || h->rh != 0) {         // pencere boyutlandı → arabellekler
+        ImGui_ImplDX11_InvalidateDeviceObjects();
+        HostCleanupRTV(*h);
+        h->swap->ResizeBuffers(0, h->rw, h->rh, DXGI_FORMAT_UNKNOWN, 0);
+        h->rw = h->rh = 0;
+        HostCreateRTV(*h);
+    }
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    if (!f->Loaded) { f->OnLoad(); f->Loaded = true; }
+    f->TickTimers(dt);
+    f->Render();
+    h->titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
+    ImGui::Render();
+    const float clear[] = { 0.08f, 0.09f, 0.12f, 1.00f };
+    g_ctx->OMSetRenderTargets(1, &h->rtv, nullptr);
+    g_ctx->ClearRenderTargetView(h->rtv, clear);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    h->swap->Present(1, 0);
+
 }
-static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
@@ -1508,11 +1804,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
     g_mainHwnd = hwnd;
     if (!CreateDevice(hwnd)) { MessageBoxW(hwnd, L"D3D11 cihazı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(hwnd);
+    if (!g_ownWin) { ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd); }   // v7.6: Panel:YOK → konak GİZLİ kalır
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    g_mainCtx = ImGui::GetCurrentContext();   // v7.6: konak bağlamı (formlarınki ayrı)
     IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -1523,9 +1819,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 
     IMOD::App app;
     IMOD::g_app = &app;
-    app.OwnWindow = __OWNWINDOW__;      // v7.5 "Panel: YOK" → form KENDİ çerçevesiz penceresinde
-    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
-    app.HostTitle = HostTitleCB;
+    app.HostFrame = g_ownWin ? HostFrameCB : nullptr;   // v7.6: her form KENDİ penceresinde çizilir
     __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
     __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
     __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:YOK pencere boyutu)
@@ -1533,7 +1827,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:YOK → görev çubuğu başlığı (ImGui başlığı da bu)
     app.Register(&__STARTVAR__);
     __STARTVAR__.Show();
-    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -1543,6 +1836,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
             if (msg.message == WM_QUIT) done = true;
         }
         if (done) break;
+        // v7.6 DÜZELTME: mesaj pompası (form pencereleri) ImGui bağlamını
+        // değiştirmiş olabilir — ana pencerenin bağlamını HER KARE yeniden kur
+        if (g_ownWin) ImGui::SetCurrentContext(g_mainCtx);
         if (g_rw != 0 && g_rh != 0) {
             ImGui_ImplDX11_InvalidateDeviceObjects();
             CleanupRTV();
@@ -1555,25 +1851,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         ImGui::NewFrame();
         if (!app.AnyVisible()) PostQuitMessage(0);
         app.Frame(io.DeltaTime);
-        // v7.5 "Panel: YOK": başlık şeridi yüksekliğini önbellekle (WM_NCHITTEST
-        // sürükleme bölgesi) ve çerçevesiz pencereye küçük bir KAPAT (X) düğmesi çiz.
+        // v7.6 "Panel: YOK": gizlenen formların pencereleri de gizlensin
+        // (HideForm/GotoForm/CloseForm + X düğmesi pencereye burada yansır) ve
+        // ANA ImGui bağlamına dön (formlar kendi bağlamlarına geçmiş olabilir)
         if (g_ownWin) {
-            g_titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
-            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 36.0f, 3.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(32.0f, (float)g_titleBarH - 7.0f), ImGuiCond_Always);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));   // X düğmesi pencereyi doldursun
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f, 0.16f, 0.20f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.92f, 0.24f, 0.28f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.60f, 0.10f, 0.14f, 1.0f));
-            ImGui::Begin("##imod_kapat", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
-                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-            if (ImGui::Button("X", ImVec2(-1.0f, -1.0f)))
-                PostMessageW(g_mainHwnd, WM_CLOSE, 0, 0);   // WM_CLOSE → temiz kapanış
-            ImGui::End();
-            ImGui::PopStyleColor(4);
-            ImGui::PopStyleVar(1);
+            for (auto* hh : g_hosts)
+                if (!hh->form->Visible && IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+            ImGui::SetCurrentContext(g_mainCtx);
         }
         ImGui::Render();
         const float clear[] = { 0.08f, 0.09f, 0.12f, 1.00f };
@@ -1581,6 +1865,21 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         g_ctx->ClearRenderTargetView(g_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         g_swap->Present(1, 0);
+    }
+    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    if (g_ownWin) {
+        for (auto* hh : g_hosts) {
+            ImGui::SetCurrentContext(hh->ctx);
+            ImGui_ImplDX11_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext(hh->ctx);
+            HostCleanupRTV(*hh);
+            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
+            delete hh;
+        }
+        g_hosts.clear();
+        ImGui::SetCurrentContext(g_mainCtx);
     }
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -1627,21 +1926,63 @@ static void ResetDevice() {
     if (g_dev->Reset(&g_pp) == D3DERR_INVALIDCALL) IM_ASSERT(0);
     ImGui_ImplDX9_CreateDeviceObjects();
 }
-// v7.5 "Panel: YOK" — çerçevesiz pencere hit-testi: ImGui başlık şeridi =
-// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst X düğmesi = ImGui'de.
-// "Panel: VAR" (konak pencere) modunda hiçbiri aktif değil (varsayılan akış).
-static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (form kendi penceresi)
-static int  g_titleBarH = 29;           // her karede ImGui stilinden güncellenir
+// v7.6 "Panel: YOK" — HER FORM KENDİ ÇERÇEVESİZ PENCERESİNDE:
+//   ShowForm("Form2") → Form2 YENİ bir masaüstü penceresi olarak açılır
+//   (Form1 açık kalır — iki ayrı pencere, boyutlar KARIŞMAZ). Her form
+//   penceresi: WS_POPUP (çerçeve yok) + kendi takas zinciri/cihazı + kendi
+//   ImGui bağlamı. ImGui başlık çubuğu pencereyi TAŞIR (WM_NCHITTEST →
+//   HTCAPTION), kenarlardan boyutlanır, ImGui'nin KÜÇÜK standart X düğmesi
+//   formu TAM kapatır (CloseForm — durum sıfırlanır). Tüm formlar kapanınca
+//   uygulama biter. "Panel: VAR" (varsayılan) → tek 'IMOD — Uygulama' konak
+//   penceresi (klasik mod — bu hiçbir şey aktif değil).
+static const wchar_t* g_wcName = L"IMODApp";
+static HINSTANCE g_hInst = nullptr;
+
+static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (formlar kendi penceresinde)
+struct FormHost {
+    IMOD::FormBase* form = nullptr;
+    HWND hwnd = nullptr;
+    DWORD style = 0;
+    LPDIRECT3DDEVICE9 dev = nullptr;         // bu pencerenin D3D9 cihazı
+    D3DPRESENT_PARAMETERS pp = {};
+    ImGuiContext* ctx = nullptr;
+    UINT rw = 0, rh = 0;
+    int titleBarH = 29;
+};
+
+static std::vector<FormHost*> g_hosts;
+static FormHost* HostByHwnd(HWND h) { for (auto* p : g_hosts) if (p->hwnd == h) return p; return nullptr; }
+static FormHost* HostByForm(IMOD::FormBase* f) { for (auto* p : g_hosts) if (p->form == f) return p; return nullptr; }
+
+static std::wstring HostUtf8ToWide(const char* s) {
+    std::wstring o; if (!s) return o;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        unsigned cp = c; int extra = 0;
+        if (c >= 0xF0) { cp = c & 0x07; extra = 3; }
+        else if (c >= 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if (c >= 0xC0) { cp = c & 0x1F; extra = 1; }
+        for (int i = 0; i < extra && *s; i++) { cp = (cp << 6) | ((unsigned char)*s++ & 0x3F); }
+        if (cp < 0x10000) o += (wchar_t)cp;
+        else { cp -= 0x10000; o += (wchar_t)(0xD800 + (cp >> 10)); o += (wchar_t)(0xDC00 + (cp & 0x3FF)); }
+    }
+    return o;
+}
+
+// v7.6 — çerçevesiz hit-test (form penceresi başına): ImGui başlık şeridi =
+// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst köşe (ImGui'nin küçük
+// X düğmesi) = istemci — tıklama ImGui'e gitsin.
 static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
+    FormHost* h = HostByHwnd(hWnd);
+    int tbh = h ? h->titleBarH : 29;
     POINT pt = { (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam) };
     ScreenToClient(hWnd, &pt);
     RECT rc; GetClientRect(hWnd, &rc);
     if (pt.x < rc.left || pt.x >= rc.right || pt.y < rc.top || pt.y >= rc.bottom)
         return HTNOWHERE;
-    // X (kapat) düğmesi alanı — ImGui overlay penceresi tıklamayı alsın
-    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < g_titleBarH - 4)
-        return HTCLIENT;
-    const int E = 6, G = 20;            // kenar kalınlığı / sağ-alt köşe tutamağı
+    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < tbh - 4)
+        return HTCLIENT;                    // X (kapat) düğmesi alanı → ImGui
+    const int E = 6, G = 20;                // kenar kalınlığı / sağ-alt tutamağı
     if (pt.x >= rc.right - G && pt.y >= rc.bottom - G) return HTBOTTOMRIGHT;
     bool l = pt.x < rc.left + E, r = pt.x >= rc.right - E;
     bool t = pt.y < rc.top + E,  b = pt.y >= rc.bottom - E;
@@ -1654,33 +1995,127 @@ static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
         if (b) return HTBOTTOM;
         return l ? HTLEFT : HTRIGHT;
     }
-    if (pt.y < g_titleBarH) return HTCAPTION;   // ImGui başlık şeridi → pencereyi TAŞI
+    if (pt.y < tbh) return HTCAPTION;       // ImGui başlık şeridi → pencereyi TAŞI
     return HTCLIENT;
 }
-LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
+// form penceresi oluştur (form ilk kez görünür olduğunda) — pencere + cihaz
+// nesneleri + ImGui bağlamı (fontlar/tema bağlam başına uygulanır)
+static FormHost* HostEnsure(IMOD::FormBase* f) {
+    FormHost* e = HostByForm(f);
+    if (e) return e;
+    if (!g_d3d) return nullptr;
+    FormHost* h = new FormHost();
+    h->form = f;
+    h->style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+    int w = f->DesignW > 0 ? f->DesignW : 430;
+    int ht = f->DesignH > 0 ? f->DesignH : 460;
+    RECT wr = { 0, 0, w, ht };
+    AdjustWindowRect(&wr, h->style, FALSE);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int idx = (int)g_hosts.size();
+    int x = (sw - ww) / 2, y = (sh - wh) / 2;                            // ilk form: ortala
+    if (idx > 0) { x = 60 + (idx % 12) * 36; y = 60 + (idx % 12) * 36; } // sonrakiler: basamaklı
+    if (x < 0) x = 0; if (y < 0) y = 0;
+    const char* t8 = (f->Title && *f->Title) ? f->Title : f->Name;
+    h->hwnd = CreateWindowExW(WS_EX_APPWINDOW, g_wcName, HostUtf8ToWide(t8).c_str(), h->style,
+                              x, y, ww, wh, nullptr, nullptr, g_hInst, nullptr);
+    if (!h->hwnd) { delete h; return nullptr; }
+    // bu pencereye özgü D3D9 cihazı (her form penceresi kendi cihazıyla çizer)
+    ZeroMemory(&h->pp, sizeof h->pp);
+    h->pp.Windowed = TRUE;
+    h->pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    h->pp.BackBufferFormat = D3DFMT_UNKNOWN;
+    h->pp.EnableAutoDepthStencil = TRUE;
+    h->pp.AutoDepthStencilFormat = D3DFMT_D16;
+    h->pp.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+    HRESULT hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, h->hwnd,
+                                     D3DCREATE_HARDWARE_VERTEXPROCESSING, &h->pp, &h->dev);
+    if (hr < 0)
+        hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, h->hwnd,
+                                 D3DCREATE_SOFTWARE_VERTEXPROCESSING, &h->pp, &h->dev);
+    if (hr < 0) { DestroyWindow(h->hwnd); delete h; return nullptr; }
+    h->ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(h->ctx);
+    IMOD::SetupFonts();                     // fonts/DejaVu*.ttf — bağlam başına
+    ImGuiIO& hio = ImGui::GetIO(); (void)hio;
+    hio.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    hio.IniFilename = nullptr;              // imgui.ini YOK → TASARIM boyutu
+    __THEMECALL__
+    ImGui_ImplWin32_Init(h->hwnd);
+    ImGui_ImplDX9_Init(h->dev);
+    g_hosts.push_back(h);
+    ShowWindow(h->hwnd, SW_SHOW);
+    UpdateWindow(h->hwnd);
+    return h;
+}LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // v7.6: her form penceresi KENDİ ImGui bağlamına konuşur — işlemden SONRA
+    // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
+    // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
+    FormHost* hh = HostByHwnd(hWnd);
+    ImGuiContext* _prevCtx = nullptr;
+    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
+    if (_handled) return true;
     switch (msg) {
-    case WM_SIZE: if (wParam == SIZE_MINIMIZED) return 0; ResetDevice(); return 0;
-    case WM_NCHITTEST:   // v7.5 "Panel: YOK": çerçevesiz sürükle/boyutlandır
-        if (g_ownWin) return NcHitTest(hWnd, lParam);
+    case WM_SIZE:
+        if (wParam == SIZE_MINIMIZED) return 0;
+        if (hh) { hh->rw = LOWORD(lParam); hh->rh = HIWORD(lParam); }
+        else ResetDevice();
+        return 0;
+    case WM_GETMINMAXINFO:                  // v7.6: form penceresi aşırı küçülmesin
+        if (hh) { MINMAXINFO* mmi = (MINMAXINFO*)lParam; mmi->ptMinTrackSize.x = 140; mmi->ptMinTrackSize.y = 100; return 0; }
         break;
-    case WM_SYSCOMMAND: if ((wParam & 0xfff0) == SC_KEYMENU) return 0; break;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_CLOSE:                          // v7.6: formu kapatmak = O formu TAM kapatmak
+        if (hh && hh->form) { hh->form->Close(); return 0; }
+        break;                              // konak pencere → varsayılan akış
+    case WM_NCHITTEST:                      // v7.6 "Panel: YOK": çerçevesiz sürükle/boyutlandır
+        if (g_ownWin && hh) return NcHitTest(hWnd, lParam);
+        break;
+    case WM_SYSCOMMAND:
+        if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
+        break;
+    case WM_DESTROY:
+        if (!g_ownWin || !hh) PostQuitMessage(0);   // konak yok edildi → çıkış
+        return 0;
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
 static HWND g_mainHwnd = nullptr;
-// v7.5 "Panel: YOK": GotoForm/ShowForm geçişinde çerçevesiz pencereyi formun
-// TASARIM boyutuna uyarlar; başlık = formun Text'i (görev çubuğu)
-static void HostResizeCB(int w, int h) {
-    if (!g_mainHwnd || w <= 0 || h <= 0) return;
-    RECT wr = { 0, 0, w, h };
-    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
-    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
-                 SWP_NOMOVE | SWP_NOZORDER);
+static ImGuiContext* g_mainCtx = nullptr;   // konak pencerenin ImGui bağlamı (Panel:YOK'ta gizli)
+
+// v7.6 "Panel: YOK": App::Frame bu işlevi çağırır — form KENDİ penceresinde
+// çizilir (pencere yoksa açılır). OnLoad/Timer'lar da DOĞRU ImGui bağlamı
+// aktifken burada çalışır.
+static void HostFrameCB(IMOD::FormBase* f, float dt) {
+    FormHost* h = HostEnsure(f);
+    if (!h) return;
+    ImGui::SetCurrentContext(h->ctx);
+    if (h->rw != 0 || h->rh != 0) {         // pencere boyutlandı → cihaz resetle
+        ImGui_ImplDX9_InvalidateDeviceObjects();
+        HRESULT hr = h->dev->Reset(&h->pp);
+        h->rw = h->rh = 0;
+        if (hr < 0) return;                  // sıradaki karede yeniden denenir
+        ImGui_ImplDX9_CreateDeviceObjects();
+    }
+
+    ImGui_ImplDX9_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    if (!f->Loaded) { f->OnLoad(); f->Loaded = true; }
+    f->TickTimers(dt);
+    f->Render();
+    h->titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
+    ImGui::Render();
+    h->dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(20, 23, 31), 1.0f, 0);
+    h->dev->BeginScene();
+    ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+    h->dev->EndScene();
+    h->dev->Present(nullptr, nullptr, nullptr, nullptr);
+
 }
-static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
@@ -1698,11 +2133,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
     g_mainHwnd = hwnd;
     if (!CreateDeviceD3D(hwnd)) { MessageBoxW(hwnd, L"D3D9 cihazı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(hwnd);
+    if (!g_ownWin) { ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd); }   // v7.6: Panel:YOK → konak GİZLİ kalır
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    g_mainCtx = ImGui::GetCurrentContext();   // v7.6: konak bağlamı (formlarınki ayrı)
     IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -1713,9 +2148,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 
     IMOD::App app;
     IMOD::g_app = &app;
-    app.OwnWindow = __OWNWINDOW__;      // v7.5 "Panel: YOK" → form KENDİ çerçevesiz penceresinde
-    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
-    app.HostTitle = HostTitleCB;
+    app.HostFrame = g_ownWin ? HostFrameCB : nullptr;   // v7.6: her form KENDİ penceresinde çizilir
     __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
     __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
     __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:YOK pencere boyutu)
@@ -1723,7 +2156,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:YOK → görev çubuğu başlığı (ImGui başlığı da bu)
     app.Register(&__STARTVAR__);
     __STARTVAR__.Show();
-    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -1733,34 +2165,37 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
             if (msg.message == WM_QUIT) done = true;
         }
         if (done) break;
+        if (g_ownWin) ImGui::SetCurrentContext(g_mainCtx);   // v7.6: bağlam sızmasını önle
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         if (!app.AnyVisible()) PostQuitMessage(0);
         app.Frame(io.DeltaTime);
-        // v7.5 "Panel: YOK": başlık şeridi yüksekliğini önbellekle (WM_NCHITTEST
-        // sürükleme bölgesi) ve çerçevesiz pencereye küçük bir KAPAT (X) düğmesi çiz.
+        // v7.6 "Panel: YOK": gizlenen formların pencereleri de gizlensin
+        // (HideForm/GotoForm/CloseForm + X düğmesi pencereye burada yansır) ve
+        // ANA ImGui bağlamına dön (formlar kendi bağlamlarına geçmiş olabilir)
         if (g_ownWin) {
-            g_titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
-            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 36.0f, 3.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(32.0f, (float)g_titleBarH - 7.0f), ImGuiCond_Always);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));   // X düğmesi pencereyi doldursun
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f, 0.16f, 0.20f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.92f, 0.24f, 0.28f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.60f, 0.10f, 0.14f, 1.0f));
-            ImGui::Begin("##imod_kapat", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
-                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-            if (ImGui::Button("X", ImVec2(-1.0f, -1.0f)))
-                PostMessageW(g_mainHwnd, WM_CLOSE, 0, 0);   // WM_CLOSE → temiz kapanış
-            ImGui::End();
-            ImGui::PopStyleColor(4);
-            ImGui::PopStyleVar(1);
+            for (auto* hh : g_hosts)
+                if (!hh->form->Visible && IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+            ImGui::SetCurrentContext(g_mainCtx);
         }
         ImGui::Render();
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
         g_dev->Present(nullptr, nullptr, nullptr, nullptr);
+    }
+    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    if (g_ownWin) {
+        for (auto* hh : g_hosts) {
+            ImGui::SetCurrentContext(hh->ctx);
+            ImGui_ImplDX9_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext(hh->ctx);
+            if (hh->dev) { hh->dev->Release(); hh->dev = nullptr; }
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
+            delete hh;
+        }
+        g_hosts.clear();
+        ImGui::SetCurrentContext(g_mainCtx);
     }
     ImGui_ImplDX9_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -1814,21 +2249,69 @@ static void CleanupDevice() {
     if (g_swap) { g_swap->Release(); g_swap = nullptr; }
     if (g_dev) { g_dev->Release(); g_dev = nullptr; }
 }
-// v7.5 "Panel: YOK" — çerçevesiz pencere hit-testi: ImGui başlık şeridi =
-// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst X düğmesi = ImGui'de.
-// "Panel: VAR" (konak pencere) modunda hiçbiri aktif değil (varsayılan akış).
-static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (form kendi penceresi)
-static int  g_titleBarH = 29;           // her karede ImGui stilinden güncellenir
+// v7.6 "Panel: YOK" — HER FORM KENDİ ÇERÇEVESİZ PENCERESİNDE:
+//   ShowForm("Form2") → Form2 YENİ bir masaüstü penceresi olarak açılır
+//   (Form1 açık kalır — iki ayrı pencere, boyutlar KARIŞMAZ). Her form
+//   penceresi: WS_POPUP (çerçeve yok) + kendi takas zinciri/cihazı + kendi
+//   ImGui bağlamı. ImGui başlık çubuğu pencereyi TAŞIR (WM_NCHITTEST →
+//   HTCAPTION), kenarlardan boyutlanır, ImGui'nin KÜÇÜK standart X düğmesi
+//   formu TAM kapatır (CloseForm — durum sıfırlanır). Tüm formlar kapanınca
+//   uygulama biter. "Panel: VAR" (varsayılan) → tek 'IMOD — Uygulama' konak
+//   penceresi (klasik mod — bu hiçbir şey aktif değil).
+static const wchar_t* g_wcName = L"IMODApp";
+static HINSTANCE g_hInst = nullptr;
+
+static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (formlar kendi penceresinde)
+struct FormHost {
+    IMOD::FormBase* form = nullptr;
+    HWND hwnd = nullptr;
+    DWORD style = 0;
+    IDXGISwapChain* swap = nullptr;          // bu pencerenin takas zinciri
+    ID3D10RenderTargetView* rtv = nullptr;
+    ImGuiContext* ctx = nullptr;             // bu formun ImGui bağlamı
+    UINT rw = 0, rh = 0;                     // bekleyen yeniden boyutlandırma
+    int titleBarH = 29;                      // WM_NCHITTEST sürükleme şeridi
+};
+static void HostCreateRTV(FormHost& h) {
+    ID3D10Texture2D* back = nullptr;
+    if (h.swap) h.swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    if (back) { g_dev->CreateRenderTargetView(back, nullptr, &h.rtv); back->Release(); }
+}
+static void HostCleanupRTV(FormHost& h) { if (h.rtv) { h.rtv->Release(); h.rtv = nullptr; } }
+
+static std::vector<FormHost*> g_hosts;
+static FormHost* HostByHwnd(HWND h) { for (auto* p : g_hosts) if (p->hwnd == h) return p; return nullptr; }
+static FormHost* HostByForm(IMOD::FormBase* f) { for (auto* p : g_hosts) if (p->form == f) return p; return nullptr; }
+
+static std::wstring HostUtf8ToWide(const char* s) {
+    std::wstring o; if (!s) return o;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        unsigned cp = c; int extra = 0;
+        if (c >= 0xF0) { cp = c & 0x07; extra = 3; }
+        else if (c >= 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if (c >= 0xC0) { cp = c & 0x1F; extra = 1; }
+        for (int i = 0; i < extra && *s; i++) { cp = (cp << 6) | ((unsigned char)*s++ & 0x3F); }
+        if (cp < 0x10000) o += (wchar_t)cp;
+        else { cp -= 0x10000; o += (wchar_t)(0xD800 + (cp >> 10)); o += (wchar_t)(0xDC00 + (cp & 0x3FF)); }
+    }
+    return o;
+}
+
+// v7.6 — çerçevesiz hit-test (form penceresi başına): ImGui başlık şeridi =
+// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst köşe (ImGui'nin küçük
+// X düğmesi) = istemci — tıklama ImGui'e gitsin.
 static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
+    FormHost* h = HostByHwnd(hWnd);
+    int tbh = h ? h->titleBarH : 29;
     POINT pt = { (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam) };
     ScreenToClient(hWnd, &pt);
     RECT rc; GetClientRect(hWnd, &rc);
     if (pt.x < rc.left || pt.x >= rc.right || pt.y < rc.top || pt.y >= rc.bottom)
         return HTNOWHERE;
-    // X (kapat) düğmesi alanı — ImGui overlay penceresi tıklamayı alsın
-    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < g_titleBarH - 4)
-        return HTCLIENT;
-    const int E = 6, G = 20;            // kenar kalınlığı / sağ-alt köşe tutamağı
+    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < tbh - 4)
+        return HTCLIENT;                    // X (kapat) düğmesi alanı → ImGui
+    const int E = 6, G = 20;                // kenar kalınlığı / sağ-alt tutamağı
     if (pt.x >= rc.right - G && pt.y >= rc.bottom - G) return HTBOTTOMRIGHT;
     bool l = pt.x < rc.left + E, r = pt.x >= rc.right - E;
     bool t = pt.y < rc.top + E,  b = pt.y >= rc.bottom - E;
@@ -1841,36 +2324,129 @@ static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
         if (b) return HTBOTTOM;
         return l ? HTLEFT : HTRIGHT;
     }
-    if (pt.y < g_titleBarH) return HTCAPTION;   // ImGui başlık şeridi → pencereyi TAŞI
+    if (pt.y < tbh) return HTCAPTION;       // ImGui başlık şeridi → pencereyi TAŞI
     return HTCLIENT;
 }
-LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
+// form penceresi oluştur (form ilk kez görünür olduğunda) — pencere + cihaz
+// nesneleri + ImGui bağlamı (fontlar/tema bağlam başına uygulanır)
+static FormHost* HostEnsure(IMOD::FormBase* f) {
+    FormHost* e = HostByForm(f);
+    if (e) return e;
+    if (!g_dev) return nullptr;
+    FormHost* h = new FormHost();
+    h->form = f;
+    h->style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+    int w = f->DesignW > 0 ? f->DesignW : 430;
+    int ht = f->DesignH > 0 ? f->DesignH : 460;
+    RECT wr = { 0, 0, w, ht };
+    AdjustWindowRect(&wr, h->style, FALSE);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int idx = (int)g_hosts.size();
+    int x = (sw - ww) / 2, y = (sh - wh) / 2;                            // ilk form: ortala
+    if (idx > 0) { x = 60 + (idx % 12) * 36; y = 60 + (idx % 12) * 36; } // sonrakiler: basamaklı
+    if (x < 0) x = 0; if (y < 0) y = 0;
+    const char* t8 = (f->Title && *f->Title) ? f->Title : f->Name;
+    h->hwnd = CreateWindowExW(WS_EX_APPWINDOW, g_wcName, HostUtf8ToWide(t8).c_str(), h->style,
+                              x, y, ww, wh, nullptr, nullptr, g_hInst, nullptr);
+    if (!h->hwnd) { delete h; return nullptr; }
+    // takas zinciri: PAYLAŞILAN D3D cihazı üzerinde ek zincir (aynı fabrika)
+    DXGI_SWAP_CHAIN_DESC scd = {};
+    scd.BufferCount = 2;
+    scd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    scd.OutputWindow = h->hwnd;
+    scd.SampleDesc.Count = 1;
+    scd.Windowed = TRUE;
+    scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    IDXGIDevice* dxgiDev = nullptr; IDXGIAdapter* ad = nullptr; IDXGIFactory* fac = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(g_dev->QueryInterface(IID_PPV_ARGS(&dxgiDev))) &&
+        SUCCEEDED(dxgiDev->GetAdapter(&ad)) &&
+        SUCCEEDED(ad->GetParent(IID_PPV_ARGS(&fac))))
+        ok = SUCCEEDED(fac->CreateSwapChain(g_dev, &scd, &h->swap));
+    if (dxgiDev) dxgiDev->Release();
+    if (ad) ad->Release();
+    if (fac) fac->Release();
+    if (!ok || !h->swap) { DestroyWindow(h->hwnd); delete h; return nullptr; }
+    HostCreateRTV(*h);
+    h->ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(h->ctx);
+    IMOD::SetupFonts();                     // fonts/DejaVu*.ttf — bağlam başına
+    ImGuiIO& hio = ImGui::GetIO(); (void)hio;
+    hio.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    hio.IniFilename = nullptr;              // imgui.ini YOK → TASARIM boyutu
+    __THEMECALL__
+    ImGui_ImplWin32_Init(h->hwnd);
+    ImGui_ImplDX10_Init(g_dev);
+    g_hosts.push_back(h);
+    ShowWindow(h->hwnd, SW_SHOW);
+    UpdateWindow(h->hwnd);
+    return h;
+}LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // v7.6: her form penceresi KENDİ ImGui bağlamına konuşur — işlemden SONRA
+    // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
+    // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
+    FormHost* hh = HostByHwnd(hWnd);
+    ImGuiContext* _prevCtx = nullptr;
+    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
+    if (_handled) return true;
     switch (msg) {
     case WM_SIZE:
         if (wParam == SIZE_MINIMIZED) return 0;
-        g_rw = LOWORD(lParam); g_rh = HIWORD(lParam);
+        if (hh) { hh->rw = LOWORD(lParam); hh->rh = HIWORD(lParam); }
+        else { g_rw = LOWORD(lParam); g_rh = HIWORD(lParam); }
         return 0;
-    case WM_NCHITTEST:   // v7.5 "Panel: YOK": çerçevesiz sürükle/boyutlandır
-        if (g_ownWin) return NcHitTest(hWnd, lParam);
+    case WM_GETMINMAXINFO:                  // v7.6: form penceresi aşırı küçülmesin
+        if (hh) { MINMAXINFO* mmi = (MINMAXINFO*)lParam; mmi->ptMinTrackSize.x = 140; mmi->ptMinTrackSize.y = 100; return 0; }
+        break;
+    case WM_CLOSE:                          // v7.6: formu kapatmak = O formu TAM kapatmak
+        if (hh && hh->form) { hh->form->Close(); return 0; }
+        break;                              // konak pencere → varsayılan akış
+    case WM_NCHITTEST:                      // v7.6 "Panel: YOK": çerçevesiz sürükle/boyutlandır
+        if (g_ownWin && hh) return NcHitTest(hWnd, lParam);
         break;
     case WM_SYSCOMMAND: if ((wParam & 0xfff0) == SC_KEYMENU) return 0; break;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY:
+        if (!g_ownWin || !hh) PostQuitMessage(0);   // konak yok edildi → çıkış
+        return 0;
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
 static HWND g_mainHwnd = nullptr;
-// v7.5 "Panel: YOK": GotoForm/ShowForm geçişinde çerçevesiz pencereyi formun
-// TASARIM boyutuna uyarlar; başlık = formun Text'i (görev çubuğu)
-static void HostResizeCB(int w, int h) {
-    if (!g_mainHwnd || w <= 0 || h <= 0) return;
-    RECT wr = { 0, 0, w, h };
-    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
-    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
-                 SWP_NOMOVE | SWP_NOZORDER);
+static ImGuiContext* g_mainCtx = nullptr;   // konak pencerenin ImGui bağlamı (Panel:YOK'ta gizli)
+
+// v7.6 "Panel: YOK": App::Frame bu işlevi çağırır — form KENDİ penceresinde
+// çizilir (pencere yoksa açılır). OnLoad/Timer'lar da DOĞRU ImGui bağlamı
+// aktifken burada çalışır.
+static void HostFrameCB(IMOD::FormBase* f, float dt) {
+    FormHost* h = HostEnsure(f);
+    if (!h) return;
+    ImGui::SetCurrentContext(h->ctx);
+    if (h->rw != 0 || h->rh != 0) {         // pencere boyutlandı → arabellekler
+        ImGui_ImplDX10_InvalidateDeviceObjects();
+        HostCleanupRTV(*h);
+        h->swap->ResizeBuffers(0, h->rw, h->rh, DXGI_FORMAT_UNKNOWN, 0);
+        h->rw = h->rh = 0;
+        HostCreateRTV(*h);
+    }
+    ImGui_ImplDX10_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    if (!f->Loaded) { f->OnLoad(); f->Loaded = true; }
+    f->TickTimers(dt);
+    f->Render();
+    h->titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
+    ImGui::Render();
+    const float clear[] = { 0.08f, 0.09f, 0.12f, 1.00f };
+    g_dev->OMSetRenderTargets(1, &h->rtv, nullptr);
+    g_dev->ClearRenderTargetView(h->rtv, clear);
+    ImGui_ImplDX10_RenderDrawData(ImGui::GetDrawData());
+    h->swap->Present(1, 0);
 }
-static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
@@ -1888,11 +2464,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
     g_mainHwnd = hwnd;
     if (!CreateDeviceD3D(hwnd)) { MessageBoxW(hwnd, L"D3D10 cihazı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(hwnd);
+    if (!g_ownWin) { ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd); }   // v7.6: Panel:YOK → konak GİZLİ kalır
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    g_mainCtx = ImGui::GetCurrentContext();   // v7.6: konak bağlamı (formlarınki ayrı)
     IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -1903,9 +2479,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 
     IMOD::App app;
     IMOD::g_app = &app;
-    app.OwnWindow = __OWNWINDOW__;      // v7.5 "Panel: YOK" → form KENDİ çerçevesiz penceresinde
-    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
-    app.HostTitle = HostTitleCB;
+    app.HostFrame = g_ownWin ? HostFrameCB : nullptr;   // v7.6: her form KENDİ penceresinde çizilir
     __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
     __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
     __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:YOK pencere boyutu)
@@ -1913,7 +2487,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:YOK → görev çubuğu başlığı (ImGui başlığı da bu)
     app.Register(&__STARTVAR__);
     __STARTVAR__.Show();
-    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -1923,6 +2496,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
             if (msg.message == WM_QUIT) done = true;
         }
         if (done) break;
+        // v7.6 DÜZELTME: mesaj pompası (form pencereleri) ImGui bağlamını
+        // değiştirmiş olabilir — ana pencerenin bağlamını HER KARE yeniden kur
+        if (g_ownWin) ImGui::SetCurrentContext(g_mainCtx);
         if (g_rw != 0 && g_rh != 0) {
             ImGui_ImplDX10_InvalidateDeviceObjects();
             CleanupRTV();
@@ -1935,25 +2511,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         ImGui::NewFrame();
         if (!app.AnyVisible()) PostQuitMessage(0);
         app.Frame(io.DeltaTime);
-        // v7.5 "Panel: YOK": başlık şeridi yüksekliğini önbellekle (WM_NCHITTEST
-        // sürükleme bölgesi) ve çerçevesiz pencereye küçük bir KAPAT (X) düğmesi çiz.
+        // v7.6 "Panel: YOK": gizlenen formların pencereleri de gizlensin
+        // (HideForm/GotoForm/CloseForm + X düğmesi pencereye burada yansır) ve
+        // ANA ImGui bağlamına dön (formlar kendi bağlamlarına geçmiş olabilir)
         if (g_ownWin) {
-            g_titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
-            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 36.0f, 3.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(32.0f, (float)g_titleBarH - 7.0f), ImGuiCond_Always);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));   // X düğmesi pencereyi doldursun
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f, 0.16f, 0.20f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.92f, 0.24f, 0.28f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.60f, 0.10f, 0.14f, 1.0f));
-            ImGui::Begin("##imod_kapat", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
-                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-            if (ImGui::Button("X", ImVec2(-1.0f, -1.0f)))
-                PostMessageW(g_mainHwnd, WM_CLOSE, 0, 0);   // WM_CLOSE → temiz kapanış
-            ImGui::End();
-            ImGui::PopStyleColor(4);
-            ImGui::PopStyleVar(1);
+            for (auto* hh : g_hosts)
+                if (!hh->form->Visible && IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+            ImGui::SetCurrentContext(g_mainCtx);
         }
         ImGui::Render();
         const float clear[] = { 0.08f, 0.09f, 0.12f, 1.00f };
@@ -1961,6 +2525,21 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         g_dev->ClearRenderTargetView(g_rtv, clear);
         ImGui_ImplDX10_RenderDrawData(ImGui::GetDrawData());
         g_swap->Present(1, 0);
+    }
+    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    if (g_ownWin) {
+        for (auto* hh : g_hosts) {
+            ImGui::SetCurrentContext(hh->ctx);
+            ImGui_ImplDX10_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext(hh->ctx);
+            HostCleanupRTV(*hh);
+            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
+            delete hh;
+        }
+        g_hosts.clear();
+        ImGui::SetCurrentContext(g_mainCtx);
     }
     ImGui_ImplDX10_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -2002,21 +2581,63 @@ static bool CreateGL(HWND hwnd) {
     if (!wglMakeCurrent(g_hdc, g_hrc)) return false;
     return true;
 }
-// v7.5 "Panel: YOK" — çerçevesiz pencere hit-testi: ImGui başlık şeridi =
-// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst X düğmesi = ImGui'de.
-// "Panel: VAR" (konak pencere) modunda hiçbiri aktif değil (varsayılan akış).
-static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (form kendi penceresi)
-static int  g_titleBarH = 29;           // her karede ImGui stilinden güncellenir
+// v7.6 "Panel: YOK" — HER FORM KENDİ ÇERÇEVESİZ PENCERESİNDE:
+//   ShowForm("Form2") → Form2 YENİ bir masaüstü penceresi olarak açılır
+//   (Form1 açık kalır — iki ayrı pencere, boyutlar KARIŞMAZ). Her form
+//   penceresi: WS_POPUP (çerçeve yok) + kendi takas zinciri/cihazı + kendi
+//   ImGui bağlamı. ImGui başlık çubuğu pencereyi TAŞIR (WM_NCHITTEST →
+//   HTCAPTION), kenarlardan boyutlanır, ImGui'nin KÜÇÜK standart X düğmesi
+//   formu TAM kapatır (CloseForm — durum sıfırlanır). Tüm formlar kapanınca
+//   uygulama biter. "Panel: VAR" (varsayılan) → tek 'IMOD — Uygulama' konak
+//   penceresi (klasik mod — bu hiçbir şey aktif değil).
+static const wchar_t* g_wcName = L"IMODApp";
+static HINSTANCE g_hInst = nullptr;
+
+static bool g_ownWin = __OWNWINDOW__;   // true = "Panel: YOK" (formlar kendi penceresinde)
+struct FormHost {
+    IMOD::FormBase* form = nullptr;
+    HWND hwnd = nullptr;
+    DWORD style = 0;
+    HDC hdc = nullptr;                        // bu pencerenin GL yüzeyi
+    HGLRC hrc = nullptr;                      // bu pencerenin GL bağlamı
+    ImGuiContext* ctx = nullptr;
+    UINT rw = 0, rh = 0;
+    int titleBarH = 29;
+};
+
+static std::vector<FormHost*> g_hosts;
+static FormHost* HostByHwnd(HWND h) { for (auto* p : g_hosts) if (p->hwnd == h) return p; return nullptr; }
+static FormHost* HostByForm(IMOD::FormBase* f) { for (auto* p : g_hosts) if (p->form == f) return p; return nullptr; }
+
+static std::wstring HostUtf8ToWide(const char* s) {
+    std::wstring o; if (!s) return o;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        unsigned cp = c; int extra = 0;
+        if (c >= 0xF0) { cp = c & 0x07; extra = 3; }
+        else if (c >= 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if (c >= 0xC0) { cp = c & 0x1F; extra = 1; }
+        for (int i = 0; i < extra && *s; i++) { cp = (cp << 6) | ((unsigned char)*s++ & 0x3F); }
+        if (cp < 0x10000) o += (wchar_t)cp;
+        else { cp -= 0x10000; o += (wchar_t)(0xD800 + (cp >> 10)); o += (wchar_t)(0xDC00 + (cp & 0x3FF)); }
+    }
+    return o;
+}
+
+// v7.6 — çerçevesiz hit-test (form penceresi başına): ImGui başlık şeridi =
+// taşıma (HTCAPTION), kenarlar = boyutlandırma, sağ-üst köşe (ImGui'nin küçük
+// X düğmesi) = istemci — tıklama ImGui'e gitsin.
 static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
+    FormHost* h = HostByHwnd(hWnd);
+    int tbh = h ? h->titleBarH : 29;
     POINT pt = { (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam) };
     ScreenToClient(hWnd, &pt);
     RECT rc; GetClientRect(hWnd, &rc);
     if (pt.x < rc.left || pt.x >= rc.right || pt.y < rc.top || pt.y >= rc.bottom)
         return HTNOWHERE;
-    // X (kapat) düğmesi alanı — ImGui overlay penceresi tıklamayı alsın
-    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < g_titleBarH - 4)
-        return HTCLIENT;
-    const int E = 6, G = 20;            // kenar kalınlığı / sağ-alt köşe tutamağı
+    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < tbh - 4)
+        return HTCLIENT;                    // X (kapat) düğmesi alanı → ImGui
+    const int E = 6, G = 20;                // kenar kalınlığı / sağ-alt tutamağı
     if (pt.x >= rc.right - G && pt.y >= rc.bottom - G) return HTBOTTOMRIGHT;
     bool l = pt.x < rc.left + E, r = pt.x >= rc.right - E;
     bool t = pt.y < rc.top + E,  b = pt.y >= rc.bottom - E;
@@ -2029,32 +2650,124 @@ static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
         if (b) return HTBOTTOM;
         return l ? HTLEFT : HTRIGHT;
     }
-    if (pt.y < g_titleBarH) return HTCAPTION;   // ImGui başlık şeridi → pencereyi TAŞI
+    if (pt.y < tbh) return HTCAPTION;       // ImGui başlık şeridi → pencereyi TAŞI
     return HTCLIENT;
 }
-LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
+// form penceresi oluştur (form ilk kez görünür olduğunda) — pencere + cihaz
+// nesneleri + ImGui bağlamı (fontlar/tema bağlam başına uygulanır)
+static FormHost* HostEnsure(IMOD::FormBase* f) {
+    FormHost* e = HostByForm(f);
+    if (e) return e;
+
+    FormHost* h = new FormHost();
+    h->form = f;
+    h->style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+    int w = f->DesignW > 0 ? f->DesignW : 430;
+    int ht = f->DesignH > 0 ? f->DesignH : 460;
+    RECT wr = { 0, 0, w, ht };
+    AdjustWindowRect(&wr, h->style, FALSE);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int idx = (int)g_hosts.size();
+    int x = (sw - ww) / 2, y = (sh - wh) / 2;                            // ilk form: ortala
+    if (idx > 0) { x = 60 + (idx % 12) * 36; y = 60 + (idx % 12) * 36; } // sonrakiler: basamaklı
+    if (x < 0) x = 0; if (y < 0) y = 0;
+    const char* t8 = (f->Title && *f->Title) ? f->Title : f->Name;
+    h->hwnd = CreateWindowExW(WS_EX_APPWINDOW, g_wcName, HostUtf8ToWide(t8).c_str(), h->style,
+                              x, y, ww, wh, nullptr, nullptr, g_hInst, nullptr);
+    if (!h->hwnd) { delete h; return nullptr; }
+    // bu pencereye özgü OpenGL bağlamı (piksel biçimi pencere başına)
+    h->hdc = GetDC(h->hwnd);
+    PIXELFORMATDESCRIPTOR pfd = {};
+    pfd.nSize = sizeof pfd;
+    pfd.nVersion = 1;
+    pfd.dwFlags = PFD_DOUBLEBUFFER | PFD_SUPPORT_OPENGL | PFD_DRAW_TO_WINDOW;
+    pfd.iPixelType = PFD_TYPE_RGBA;
+    pfd.cColorBits = 32;
+    int fmt = ChoosePixelFormat(h->hdc, &pfd);
+    bool ok = fmt && SetPixelFormat(h->hdc, fmt, &pfd);
+    if (ok) { h->hrc = wglCreateContext(h->hdc); ok = h->hrc && wglMakeCurrent(h->hdc, h->hrc); }
+    if (!ok) {
+        if (h->hrc) wglDeleteContext(h->hrc);
+        if (h->hdc) ReleaseDC(h->hwnd, h->hdc);
+        DestroyWindow(h->hwnd); delete h; return nullptr;
+    }
+    h->ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(h->ctx);
+    IMOD::SetupFonts();                     // fonts/DejaVu*.ttf — bağlam başına
+    ImGuiIO& hio = ImGui::GetIO(); (void)hio;
+    hio.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    hio.IniFilename = nullptr;              // imgui.ini YOK → TASARIM boyutu
+    __THEMECALL__
+    ImGui_ImplWin32_InitForOpenGL(h->hwnd);
+    ImGui_ImplOpenGL3_Init();
+    g_hosts.push_back(h);
+    ShowWindow(h->hwnd, SW_SHOW);
+    UpdateWindow(h->hwnd);
+    return h;
+}LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // v7.6: her form penceresi KENDİ ImGui bağlamına konuşur — işlemden SONRA
+    // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
+    // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
+    FormHost* hh = HostByHwnd(hWnd);
+    ImGuiContext* _prevCtx = nullptr;
+    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
+    if (_handled) return true;
     switch (msg) {
-    case WM_NCHITTEST:   // v7.5 "Panel: YOK": çerçevesiz sürükle/boyutlandır
-        if (g_ownWin) return NcHitTest(hWnd, lParam);
+    case WM_SIZE:
+        if (wParam == SIZE_MINIMIZED) return 0;
+        if (hh) { hh->rw = LOWORD(lParam); hh->rh = HIWORD(lParam); return 0; }
+        break;                              // konak → varsayılan
+    case WM_GETMINMAXINFO:                  // v7.6: form penceresi aşırı küçülmesin
+        if (hh) { MINMAXINFO* mmi = (MINMAXINFO*)lParam; mmi->ptMinTrackSize.x = 140; mmi->ptMinTrackSize.y = 100; return 0; }
         break;
-    case WM_SYSCOMMAND: if ((wParam & 0xfff0) == SC_KEYMENU) return 0; break;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_CLOSE:                          // v7.6: formu kapatmak = O formu TAM kapatmak
+        if (hh && hh->form) { hh->form->Close(); return 0; }
+        break;                              // konak pencere → varsayılan akış
+    case WM_NCHITTEST:                      // v7.6 "Panel: YOK": çerçevesiz sürükle/boyutlandır
+        if (g_ownWin && hh) return NcHitTest(hWnd, lParam);
+        break;
+    case WM_SYSCOMMAND:
+        if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
+        break;
+    case WM_DESTROY:
+        if (!g_ownWin || !hh) PostQuitMessage(0);   // konak yok edildi → çıkış
+        return 0;
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
 static HWND g_mainHwnd = nullptr;
-// v7.5 "Panel: YOK": GotoForm/ShowForm geçişinde çerçevesiz pencereyi formun
-// TASARIM boyutuna uyarlar; başlık = formun Text'i (görev çubuğu)
-static void HostResizeCB(int w, int h) {
-    if (!g_mainHwnd || w <= 0 || h <= 0) return;
-    RECT wr = { 0, 0, w, h };
-    AdjustWindowRect(&wr, (DWORD)GetWindowLongPtrW(g_mainHwnd, GWL_STYLE), FALSE);
-    SetWindowPos(g_mainHwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
-                 SWP_NOMOVE | SWP_NOZORDER);
+static ImGuiContext* g_mainCtx = nullptr;   // konak pencerenin ImGui bağlamı (Panel:YOK'ta gizli)
+
+// v7.6 "Panel: YOK": App::Frame bu işlevi çağırır — form KENDİ penceresinde
+// çizilir (pencere yoksa açılır). OnLoad/Timer'lar da DOĞRU ImGui bağlamı
+// aktifken burada çalışır.
+static void HostFrameCB(IMOD::FormBase* f, float dt) {
+    FormHost* h = HostEnsure(f);
+    if (!h) return;
+    ImGui::SetCurrentContext(h->ctx);
+    if (!wglMakeCurrent(h->hdc, h->hrc)) return;
+    h->rw = h->rh = 0;                       // GL viewport her kare istemciden okunur
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    if (!f->Loaded) { f->OnLoad(); f->Loaded = true; }
+    f->TickTimers(dt);
+    f->Render();
+    h->titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
+    ImGui::Render();
+    int vw, vh; RECT vr; GetClientRect(h->hwnd, &vr); vw = vr.right; vh = vr.bottom;
+    glViewport(0, 0, vw, vh);
+    glClearColor(0.08f, 0.09f, 0.12f, 1.00f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    SwapBuffers(h->hdc);
+
 }
-static void HostTitleCB(const char* t) { if (g_mainHwnd && t && *t) SetWindowTextA(g_mainHwnd, t); }
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMODApp", nullptr };
     RegisterClassExW(&wc);
@@ -2072,11 +2785,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         100, 100, appRect.right - appRect.left, appRect.bottom - appRect.top, nullptr, nullptr, wc.hInstance, nullptr);
     g_mainHwnd = hwnd;
     if (!CreateGL(hwnd)) { MessageBoxW(hwnd, L"OpenGL bağlamı oluşturulamadı.", L"Hata", MB_OK | MB_ICONERROR); return 1; }
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(hwnd);
+    if (!g_ownWin) { ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd); }   // v7.6: Panel:YOK → konak GİZLİ kalır
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    g_mainCtx = ImGui::GetCurrentContext();   // v7.6: konak bağlamı (formlarınki ayrı)
     IMOD::SetupFonts();   // fonts/DejaVu*.ttf — Türkçe karakter desteği
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -2087,9 +2800,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 
     IMOD::App app;
     IMOD::g_app = &app;
-    app.OwnWindow = __OWNWINDOW__;      // v7.5 "Panel: YOK" → form KENDİ çerçevesiz penceresinde
-    app.HostResize = HostResizeCB;      // geçişte pencereyi form boyutuna/başlığına uyarla
-    app.HostTitle = HostTitleCB;
+    app.HostFrame = g_ownWin ? HostFrameCB : nullptr;   // v7.6: her form KENDİ penceresinde çizilir
     __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
     __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
     __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu (Panel:YOK pencere boyutu)
@@ -2097,7 +2808,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     __STARTVAR__.Title = u8"__STARTTITLE__";      // Panel:YOK → görev çubuğu başlığı (ImGui başlığı da bu)
     app.Register(&__STARTVAR__);
     __STARTVAR__.Show();
-    if (app.OwnWindow) app.SyncHost(&__STARTVAR__);
 
     bool done = false;
     while (!done) {
@@ -2107,30 +2817,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
             if (msg.message == WM_QUIT) done = true;
         }
         if (done) break;
+        // v7.6: konak GL + ImGui bağlamını HER KARE yeniden kur (form pencereleri
+        // mesaj pompasında bağlamları değiştirmiş olabilir)
+        if (g_ownWin) { wglMakeCurrent(g_hdc, g_hrc); ImGui::SetCurrentContext(g_mainCtx); }
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         if (!app.AnyVisible()) PostQuitMessage(0);
         app.Frame(io.DeltaTime);
-        // v7.5 "Panel: YOK": başlık şeridi yüksekliğini önbellekle (WM_NCHITTEST
-        // sürükleme bölgesi) ve çerçevesiz pencereye küçük bir KAPAT (X) düğmesi çiz.
+        // v7.6 "Panel: YOK": gizlenen formların pencereleri de gizlensin
+        // (HideForm/GotoForm/CloseForm + X düğmesi pencereye burada yansır) ve
+        // ANA ImGui bağlamına dön (formlar kendi bağlamlarına geçmiş olabilir)
         if (g_ownWin) {
-            g_titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
-            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 36.0f, 3.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(32.0f, (float)g_titleBarH - 7.0f), ImGuiCond_Always);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));   // X düğmesi pencereyi doldursun
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f, 0.16f, 0.20f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.92f, 0.24f, 0.28f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.60f, 0.10f, 0.14f, 1.0f));
-            ImGui::Begin("##imod_kapat", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
-                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-            if (ImGui::Button("X", ImVec2(-1.0f, -1.0f)))
-                PostMessageW(g_mainHwnd, WM_CLOSE, 0, 0);   // WM_CLOSE → temiz kapanış
-            ImGui::End();
-            ImGui::PopStyleColor(4);
-            ImGui::PopStyleVar(1);
+            for (auto* hh : g_hosts)
+                if (!hh->form->Visible && IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+            ImGui::SetCurrentContext(g_mainCtx);
+            wglMakeCurrent(g_hdc, g_hrc);
         }
         ImGui::Render();
         int w, h; RECT r; GetClientRect(hwnd, &r); w = r.right; h = r.bottom;
@@ -2139,6 +2841,23 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         SwapBuffers(g_hdc);
+    }
+        wglMakeCurrent(g_hdc, g_hrc);
+    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    if (g_ownWin) {
+        for (auto* hh : g_hosts) {
+            ImGui::SetCurrentContext(hh->ctx);
+            ImGui_ImplOpenGL3_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext(hh->ctx);
+            wglMakeCurrent(nullptr, nullptr);
+            if (hh->hrc) { wglDeleteContext(hh->hrc); hh->hrc = nullptr; }
+            if (hh->hdc) { ReleaseDC(hh->hwnd, hh->hdc); hh->hdc = nullptr; }
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
+            delete hh;
+        }
+        g_hosts.clear();
+        ImGui::SetCurrentContext(g_mainCtx);
     }
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -2163,7 +2882,7 @@ std::string EmitMainCpp() {
     size_t p;
     while ((p = s.find("__THEMECALL__")) != std::string::npos)
         s.replace(p, 13, themeCall.empty() ? "ImGui::StyleColorsDark();" : "    " + themeCall);
-    // v7.5 — açılış formu + panel modu yer tutucuları:
+    // v7.6 — açılış formu + panel modu yer tutucuları:
     //   __STARTFORM__/__STARTVAR__ : editörde "açılış formu" işaretlenen form
     //   __STARTW__/__STARTH__      : o formun TASARIM boyutu (WYSIWYG açılış)
     //   __STARTTITLE__             : o formun başlığı (Panel:YOK → pencere başlığı)
@@ -2603,9 +3322,9 @@ bool EmitProject(const std::string& folder) {
         sig += " theme=" + std::to_string(g_settings.themeId);
         sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
         sig += " vs=" + std::to_string(g_settings.vsYear);
-        sig += " fw=4";   // v7.5 çerçeve sürümü — Panel anlamı düzeltildi (VAR=konak,
-                             // YOK=kendi çerçevesiz penceresi) + WM_NCHITTEST sürükleme
-                             // (fw farklıysa main.cpp yenilenir — eski dosya güncellenir)
+        sig += " fw=5";   // v7.6 çerçeve sürümü — HER FORM kendi penceresinde (Panel:YOK):
+                             // ShowForm YENİ pencere açar, X küçük (CloseForm), boyut
+                             // karışması yok. (fw farklıysa main.cpp yenilenir)
         sig += " panel=" + std::string(forms::PanelApp() ? "1" : "0");
         sig += " startup=" + std::string(forms::At((size_t)startIdx) ? forms::At((size_t)startIdx)->name : "Form1");
         sig += " forms=";
@@ -2711,14 +3430,16 @@ bool EmitProject(const std::string& folder) {
         rd += std::string("Açılış formu: ") + (sfm ? sfm->name : "Form1") + "  (editörde form listesinde sağ tık → 'Açılış formu yap')\n";
         rd += std::string("Pencere modu: ") + (forms::PanelApp()
             ? "Panel: VAR — 'IMOD — Uygulama' paneli içinde yüzen formlar (klasik mod)"
-            : "Panel: YOK — çerçeve yok: form KENDİ ImGui penceresiyle masaüstünde, tasarım boyutunda; başlık çubuğundan sürüklenir") + "\n\n";
+            : "Panel: YOK — HER FORM kendi çerçevesiz penceresiyle masaüstünde: ShowForm YENİ pencere açar,\n"
+              "             başlıktaki küçük X formu TAM kapatır (CloseForm), tümü kapanınca uygulama biter") + "\n\n";
     }
     rd += "Formlar arası geçiş — herhangi bir olay işleyiciden (API adı v7.4: IMOD):\n";
     rd += "  IMOD::g_app->GotoForm(\"Form2\");   // diğer formları kapatır, Form2'yi açar (geçiş)\n";
     rd += "  IMOD::g_app->ShowForm(\"Form2\");   // Form2'yi açar (diğerleri açık kalır)\n";
     rd += "  IMOD::g_app->HideForm(\"Form1\");   // Form1'i gizler — DURUM HATIRLANIR (TextBox yazısı kalır)\n";
     rd += "  IMOD::g_app->CloseForm(\"Form2\");  // Form2'yi TAM kapatır — tekrar açınca SIFIRLANIR\n";
-    rd += "                                      // (TextBox'a yazdığın silinir, OnLoad yeniden çalışır)\n\n";
+    rd += "                                      // (TextBox'a yazdığın silinir, OnLoad yeniden çalışır)\n";
+    rd += "  (Panel: YOK — form penceresindeki küçük X düğmesi de CloseForm ile AYNI işi yapar)\n\n";
     rd += "Find(\"Form2\") → FormBase* DÖNER (işaretçi/pointer — integer DEĞİL!):\n";
     rd += "  // 1) Formun kendi tipine çevirip kontrollere eriş (asıl kullanım):\n";
     rd += "  Form2* f2 = (Form2*)IMOD::g_app->Find(\"Form2\");\n";

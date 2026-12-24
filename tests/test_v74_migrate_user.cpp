@@ -65,9 +65,9 @@ int main() {
 
     // main.cpp yenilendi mi?
     std::string m = Slurp(JoinPathA(dst, "main.cpp"));
-    CHECK(Contains(m, " fw=4"), "main.cpp fw=4'e göçtü");
+    CHECK(Contains(m, " fw=5"), "main.cpp fw=5'e göçtü (v7.6 kendi penceresi)");
     CHECK(Contains(m, "IMOD::App app;"), "main.cpp IMOD'lu");
-    CHECK(Contains(m, "app.OwnWindow = true;"), "Panel: YOK geldi (kendi penceresi)");
+    CHECK(Contains(m, "app.HostFrame = g_ownWin ? HostFrameCB : nullptr;"), "Panel: YOK geldi (her form kendi penceresinde)");
     CHECK(Contains(m, "RECT appRect = { 0, 0, 800, 464 };"), "pencere = Form1'in gerçek boyutu (800x464)");
     CHECK(Contains(m, "io.IniFilename = nullptr;"), "imgui.ini kapatıldı (WYSIWYG boyut)");
     std::string g = Slurp(JoinPathA(dst, "Global.h"));
