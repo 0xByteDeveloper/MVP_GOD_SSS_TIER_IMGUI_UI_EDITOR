@@ -39,4 +39,29 @@ std::string ProjectDir();
 // Çözümü Windows'ta aç (ShellExecute; Wine'da zarif başarısız)
 bool OpenSolution(const std::string& slnPath);
 
+// ---------------------------------------------------------------------------
+//  v7 — KURULU Visual Studio keşfi (vswhere) + VS2019 başlatma
+//  "M2GodWin32 Faz 2.30'daki gibi": forma tıklayınca seçilen VS sürümü
+//  çözümü açar (vswhere → devenv.exe; yoksa .sln varsayılan ilişkilendirme).
+// ---------------------------------------------------------------------------
+struct VSInstall {
+    int         year = 0;      // 2017 / 2019 / 2022
+    std::string version;       // "16.11.x" (catalog version)
+    std::string installPath;   // "C:\Program Files (x86)\Microsoft Visual Studio\2019\Community"
+    std::string devenv;        // ...\Common7\IDE\devenv.exe
+    std::string edition;       // Community / Professional / Enterprise (yoldan)
+};
+
+// Kurulu tüm VS örneklerini listele (vswhere + bilinen klasör taraması yedeği).
+// Wine/Linux'ta boş döner (zarif bozulma).
+std::vector<VSInstall> FindInstalledVS();
+
+// Yılına göre devenv bul (2019 → VS2019). Bulunamazsa boş döner.
+std::string FindDevenvByYear(int year);
+
+// devenv ile çözümü aç. devenvPath boşsa yılına göre ara, o da yoksa
+// .sln varsayılan ilişkilendirmesiyle dener. vsLaunchErr hata detayı taşır.
+bool LaunchSolutionInVS(const std::string& slnPath, int yearWanted,
+                        std::string* vsUsed = nullptr, std::string* err = nullptr);
+
 } // namespace vsint

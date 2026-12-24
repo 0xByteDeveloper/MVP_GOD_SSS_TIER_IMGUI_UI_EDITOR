@@ -23,6 +23,11 @@ struct GenSettings {
     bool x64 = true;               // vcxproj platformu
     std::string projectName = "IMGodProject";
     std::string imguiDir = "imgui";  // editör exe yanındaki ImGui SDK klasörü
+    // ---- v7: SDK referans modu (%APPDATA%\imgui_sdk) ----
+    bool useSdk = true;            // true: SDK'dan include/lib (kopya YOK)
+                                   // false: eski davranış (projeye imgui/ kopyala)
+    int  vsYear = 2019;            // araç takımı: 2017→v141, 2019→v142, 2022→v143
+    std::string sdkRoot;           // SDK kökü (boşsa üretim anında sdkint::SdkRoot)
 };
 extern GenSettings g_settings;
 
@@ -41,6 +46,7 @@ std::string EmitGlobalH();          // IGOD SDK (wrapper + tema + timer + form r
 std::string EmitMainCpp();          // wWinMain + backend init + form döngüsü
 std::string EmitSln(const std::string& projectName);
 std::string EmitVcxproj(const std::string& projectName);
+std::string EmitVcxprojFilters(const std::string& projectName);   // v7: VS filtre ağacı
 std::string EmitMingwScript(const std::string& projectName);
 
 // ImGui SDK dosyalarını hedefe kopyalar (imgui + seçili backend + win32)

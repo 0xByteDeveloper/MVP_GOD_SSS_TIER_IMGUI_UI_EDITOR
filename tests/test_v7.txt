@@ -1,0 +1,17 @@
+# v7: Proje Yöneticisi uçtan uca — SDK kurulumu + proje üretimi + geçmiş
+sdkcheck
+add Button 60 80
+set button1 Text "Merhaba V7"
+add TextBox 60 130
+set textbox1 Text "Yazi"
+add CheckBox 60 180
+set checkbox1 Text "Secenek"
+form 430 520
+projcreate DenemeV7 2019 0
+projcount 1
+projload 0
+projupdate 0
+projcreate IkinciV7 2022 4
+projcount 2
+wait 30
+quit

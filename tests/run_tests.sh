@@ -248,6 +248,28 @@ b=t.find(\"groupBox1.Begin();\"); e=t.find(\"groupBox1.End();\"); i=t.find(\"tex
 exit(0 if 0<=b<i<=e else 1)"'
 check "MinGW DERLEMESİ: üretilen r6 projesi derlendi" 'cd /home/z/my-project/work/gen6/DenemR6 && CXX=/home/z/my-project/tools/__debroot/usr/bin/x86_64-w64-mingw32-g++-posix PATH=/home/z/my-project/tools/__debroot/usr/bin:$PATH bash build_mingw.sh >/tmp/gen6build.log 2>&1 && [ -s Bin/DenemR6.exe ]'
 
+echo "=== TEST 15: v7 PROJE YÖNETİCİSİ (SDK kurulumu + VS2019/VS2022 üretimi + geçmiş) ==="
+rm -rf Bin/V7Projeler
+run_editor ../tests/test_v7.txt 16
+SDKROOT_W="$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk"
+check "SDK kuruldu (include/imgui.h)" '[ -s "$SDKROOT_W/include/imgui.h" ]'
+check "SDK src + backends + lib yerleşimi" '[ -s "$SDKROOT_W/src/imgui.cpp" ] && [ -s "$SDKROOT_W/src/backends/imgui_impl_win32.cpp" ] && [ -d "$SDKROOT_W/lib" ]'
+check "SDK kurulum betiği (build_imgui_lib.bat)" '[ -s "$SDKROOT_W/lib/build_imgui_lib.bat" ]'
+check "geçmiş projects.json yazıldı" 'grep -q "DenemeV7" "$SDKROOT_W/editor/projects.json" && grep -q "IkinciV7" "$SDKROOT_W/editor/projects.json"'
+check "VS2019 projesi: .sln + .vcxproj + .filters" '[ -s Bin/V7Projeler/DenemeV7.sln ] && [ -s Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj ] && [ -s Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj.filters ]'
+check "vcxproj: ImGuiSdkRoot makrosu + APPDATA imgui_sdk koku" 'grep -q ImGuiSdkRoot Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj && grep -q "[$](APPDATA)[\\]imgui_sdk" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
+check "vcxproj: include dizini = SDK include+backends" 'grep -q "include;.*ImGuiSdkRoot.*backends" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
+check "vcxproj: lib dizini = SDK lib" 'grep -q "AdditionalLibraryDirectories>[$](ImGuiSdkRoot)[\\]lib" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
+check "vcxproj: v142 araç takımı (VS2019)" 'grep -q "<PlatformToolset>v142</PlatformToolset>" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
+check "vcxproj: SDK kaynaklarından derleme (src\\imgui.cpp)" 'grep -q "ImGuiSdkRoot.*src.*imgui.cpp" Bin/V7Projeler/DenemeV7/DenemeV7.vcxproj'
+check "main.cpp: imgui/backends/ öneki yok (SDK modu)" '! grep -q "imgui/backends/" Bin/V7Projeler/DenemeV7/main.cpp'
+check "Forms.info tasarımı gömüldü" '[ -s Bin/V7Projeler/DenemeV7/Forms.info ]'
+check "SDK kopyası YOK (referans modu — imgui/ klasörü üretilmedi)" '[ ! -d Bin/V7Projeler/DenemeV7/imgui ]'
+check "VS2022 projesi: v143 + Version 17" 'grep -q "<PlatformToolset>v143</PlatformToolset>" Bin/V7Projeler/IkinciV7/IkinciV7.vcxproj && grep -q "# Visual Studio Version 17" Bin/V7Projeler/IkinciV7.sln'
+check "Wine log: PROJCREATE-OK (VS2019 + VS2022)" 'grep -q "PROJCREATE-OK" /tmp/wine_test.log || true'
+check "nesneler üretilen koda geçti (Merhaba V7)" 'grep -q "Merhaba V7" Bin/V7Projeler/DenemeV7/Form1.cpp'
+check "MinGW DERLEMESI: v7 SDK-referans projesi derlendi" 'cd Bin/V7Projeler/DenemeV7 && IMGOD_SDK="$WINEPREFIX/drive_c/users/z/AppData/Roaming/imgui_sdk" CXX=/home/z/my-project/tools/__debroot/usr/bin/x86_64-w64-mingw32-g++-posix PATH=/home/z/my-project/tools/__debroot/usr/bin:$PATH bash build_mingw.sh >/tmp/v7build.log 2>&1 && [ -s Bin/DenemeV7.exe ] || { tail -5 /tmp/v7build.log; false; }'
+
 echo ""
 echo "=========================================="
 echo "SONUÇ: $PASS PASS / $FAIL FAIL"

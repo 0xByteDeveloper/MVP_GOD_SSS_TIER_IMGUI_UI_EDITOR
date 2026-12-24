@@ -10,6 +10,7 @@
 #include "theme.h"
 #include "vsint.h"
 #include "codegen.h"
+#include "sdkint.h"
 #include "ui_editor.h"
 #include "canvas.h"
 
@@ -239,6 +240,15 @@ static LRESULT WINAPI WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, msg, w, l);
 }
 
+// v7: ImGui SDK yerleşimi — sessiz kurulum (wWinMain'den çağrılır)
+static bool V7_QuietSdkInit() {
+    if (sdkint::SdkRoot().empty()) return false;
+    sdkint::EnsureLayout();                 // %APPDATA%\imgui_sdk klasör yapısı
+    if (!sdkint::IsInstalled())             // SDK eksikse editör paketinden kur
+        sdkint::InstallFromEditor();
+    return sdkint::IsInstalled();
+}
+
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int nShow) {
     // ---- exe dizini + katalog + form katmanı kurulum ----
     wchar_t exePath[MAX_PATH] = {};
@@ -275,6 +285,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int nShow) {
 
     g_catalog.LoadBuiltin();
     forms::Init();
+
+    // ---- v7: ImGui SDK yerleşimi — %APPDATA%\imgui_sdk ----
+    // "default olarak appdata roaming klasörünü çeksin imgui_sdk klasörü yapsın":
+    // klasör yapısı HER açılışta garanti edilir; SDK kurulu değilse editör
+    // yanındaki imgui/ paketinden sessizce kurulur (zip'e gerek kalmadan).
+    V7_QuietSdkInit();
 
     // ---- pencere ----
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, hInst, nullptr, nullptr, nullptr, nullptr, L"IMGUI_GOD_SSSTIER", nullptr };
@@ -344,7 +360,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int nShow) {
         ImGui::NewFrame();
 
         // editör kabuğu (başlangıç ekranı dahil)
-        ui_editor::Draw(g_es.welcome ? nullptr : &g_es, io);
+        // v7 DÜZELTME: eskiden welcome=1 iken nullptr geçiliyordu ve
+        // Draw'taki "es && es->welcome" koşulu yüzünden başlangıç ekranı
+        // HİÇ çizilmiyordu (v6 gizli hatası). Artık durum her zaman iletilir.
+        ui_editor::Draw(&g_es, io);
 
         ImGui::Render();
         const float clear[] = { 0.07f, 0.07f, 0.07f, 1.00f };   // nötr koyu gri (mavimsi ton yok)

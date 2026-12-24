@@ -1,0 +1,55 @@
+# v7 VİTRİN PROJESİ — SDK-referans modunda tam çözüm (VS2019 + MinGW)
+sdkcheck
+snap off
+wait 15
+form 700 580
+
+# GroupBox konteyneri + içine çocuklar (reparent)
+add GroupBox 24 24
+set groupBox1 Width 300
+set groupBox1 Height 210
+set groupBox1 Text "Giriş Alanı"
+arm TextBox
+wait 5
+clickobj groupBox1
+wait 10
+set textBox1 Value "Merhaba ImGui"
+add Button 0 0
+set button1 Text "Gönder"
+set button1 ButtonColor "#D25410"
+set button1 ButtonHoverColor "#EE7A30"
+set button1 TextColor "#FFFFFF"
+add CheckBox 0 0
+set checkbox1 Text "Beni hatırla"
+
+# Panel + dikey slider + combo (6. tur vitrin düzeni)
+add Panel 360 24
+set panel1 Width 300
+set panel1 Height 210
+set panel1 Rounding "6"
+set panel1 BgColor "#1A2030"
+set panel1 BorderColor "#3A4A66"
+add SliderFloat 8 8
+set sliderFloat1 Width 260
+set sliderFloat1 Text "Hız"
+add Combo 8 60
+set combo1 Width 260
+set combo1 Text "Seçenek 1"
+
+# Bağımsız nesneler
+add TextBox 24 260
+set textBox2 Width 300
+set textBox2 Value "Notlar..."
+add ProgressBar 24 300
+set progressBar1 Width 300
+add Button 360 260
+set button2 Text "Temizle"
+add Text 24 340
+set text1 Text "v7 vitrin — %APPDATA% imgui_sdk referanslı proje"
+set text1 Width 640
+
+# SDK-referans VS2019 çözümü üret
+projcreate DenemeV7 2019 0
+projcount 1
+wait 30
+quit

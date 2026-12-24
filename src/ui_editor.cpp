@@ -12,6 +12,8 @@
 #include "theme.h"
 #include "vsint.h"
 #include "codegen.h"
+#include "sdkint.h"
+#include "projmgr.h"
 #include "canvas.h"
 #include <windows.h>
 #include <commdlg.h>
@@ -28,6 +30,8 @@ static std::string s_selftestPath;
 static std::string s_pendingOpen;
 static bool s_genDialog = false;             // üretim diyaloğu açık
 static bool s_aboutOpen = false;
+static bool s_newProjOpen = false;      // v7: yeni proje diyaloğu (menüden, editörde)
+static bool s_projectsOpen = false;     // v7: "Projelerim" geçmiş diyaloğu
 static int s_editorTheme = theme::TImGuiDark;
 static bool s_renameInit = false;      // form adlandırma popup'ı tampon bayrağı
 static bool s_popupAtFrameStart = false; // kare başında popup açık mıydı (ESC yarışı için)
@@ -95,83 +99,316 @@ struct WelcomeState {
 };
 static WelcomeState s_w;
 
-static void DrawWelcome(EditorState* es, ImGuiIO& io) {
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f - 330, io.DisplaySize.y * 0.5f - 260));
-    ImGui::SetNextWindowSize(ImVec2(660, 520));
-    ImGui::Begin("IMGUI GOD SSS TIER — Ba\305\237lang\304\241\303\247", nullptr,
-        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(90, 220, 120, 255));
-    ImGui::TextUnformatted("IMGUI GOD SSS TIER — UI Edit\303\266r ve Kod \303\234reticisi");
-    ImGui::PopStyleColor();
-    ImGui::TextUnformatted("VS2019 C++ ile derlenince edit\303\266rdeki formu AYNEN g\303\266steren ImGui projeleri \303\274retir.");
-    ImGui::Separator();
+// ---------------------------------------------------------------------------
+//  v7 — Yeni Proje formu (welcome + menü diyaloğı ORTAK gövde)
+//  "M2GodWin32 Faz 2.30'daki gibi": isim gir (VS isterse seç) → VS2019 C++
+//  çözümü doğar → düğme tıklamasıyla VS2019 açılır.
+struct NewProjState {
+    char name[128] = "";
+    char folder[512] = "";
+    int  vsSel = 0;             // 0=VS2019 1=VS2022 2=VS2017 3=Seçme(otomatik)
+    int  backend = (int)EditorBackend::DX11;
+    int  theme = 0;
+    bool openAfter = true;
+    bool folderInit = false;
+    std::string msg;
+    int msgOk = 0;              // 0=hata 1=bilgi
+    int sdkRefresh = 0;         // SDK durum sayacı (kur sonrası tazele)
+};
+static NewProjState s_np;
 
-    ImGui::TextUnformatted("1) \303\207al\304\261\305\237an Visual Studio se\303\247in ve ba\304\237lan\304\261n:");
-    if (!s_w.scanned) { s_w.insts = vsint::Enumerate(); s_w.scanned = true; }
-    ImGui::SetNextItemWidth(-1);
-    if (!s_w.insts.empty()) {
-        // satır listesi (native combo)
-        const char* names[64];
-        for (size_t i = 0; i < s_w.insts.size() && i < 64; i++) {
-            static char bufs[64][160];
-            snprintf(bufs[i], sizeof bufs[i], "PID %lu — %s", s_w.insts[i].pid,
-                     s_w.insts[i].title.c_str());
-            names[i] = bufs[i];
-        }
-        ImGui::ListBox("##vs", &s_w.sel, names, (int)(s_w.insts.size() < 64 ? s_w.insts.size() : 64), 6);
+static int VsYearOfSel(int sel) {
+    switch (sel) { case 1: return 2022; case 2: return 2017; case 3: return 0; default: return 2019; }
+}
+
+// oluşturma eylemi — hem welcome hem diyaloğundan çağrılır
+static void DoCreateProject(EditorState* es) {
+    projmgr::CreateParams p;
+    p.name = s_np.name;
+    p.folder = s_np.folder;
+    p.vsYear = VsYearOfSel(s_np.vsSel);
+    p.backend = s_np.backend;
+    p.themeId = s_np.theme;
+    p.openAfter = s_np.openAfter;
+    std::string err;
+    if (projmgr::CreateProject(p, &err)) {
+        std::string nm = projmgr::SanitizeName(p.name);
+        s_np.msg = "OLUSTURULDU: " + nm + " — " + JoinPathA(p.folder, nm);
+        s_np.msgOk = 1;
+        s_status = "Proje olusturuldu: " + nm + (p.openAfter ? " (VS aciliyor...)" : "");
+        s_np.sdkRefresh++;
+        if (es) es->welcome = 0;             // editöre geç — tasarım burada devam
     } else {
-        ImGui::TextDisabled("(Çalışan Visual Studio bulunamadı — devenv.exe)");
-        ImGui::TextWrapped("Wine / Linux altında VS yoktur: aşağıdaki seçeneklerle devam edebilirsiniz.");
+        s_np.msg = err.empty() ? "Olusturulamadi" : ("HATA: " + err);
+        s_np.msgOk = 0;
+        if (err.empty()) s_np.msg += " (proje uretildi ama VS acilamadi — Projelerim'den tekrar deneyin)";
     }
-    if (ImGui::Button("Yenile")) { s_w.insts = vsint::Enumerate(); s_w.sel = 0; }
+}
+
+// ortak form gövdesi. inWelcome=true → başlıklar/kaydırmalar welcome'a uyar
+static void DrawNewProjectForm(EditorState* es, bool inWelcome) {
+    if (!s_np.folderInit) {
+        snprintf(s_np.folder, sizeof s_np.folder, "%s", projmgr::DefaultLocation().c_str());
+        s_np.folderInit = true;
+    }
+    ImGui::TextUnformatted("Proje Adi:");
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputText("##npname", s_np.name, sizeof s_np.name);
+    ImGui::TextUnformatted("Konum (proje klasoru buraya olusur):");
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 90);
+    ImGui::InputText("##npfolder", s_np.folder, sizeof s_np.folder);
     ImGui::SameLine();
-    ImGui::BeginDisabled(s_w.insts.empty() || s_w.sel >= (int)s_w.insts.size());
-    if (ImGui::Button("VS'ye Ba\304\237lan")) {
-        auto& inst = s_w.insts[s_w.sel];
-        if (!inst.solutionPath.empty() && vsint::Connect(inst.solutionPath, "")) {
-            s_status = "VS ba\304\237land\304\261: " + inst.solutionPath;
-            g_modelDirty = true;
-            es->welcome = 0;   // edit\303\266re ge\303\247
+    if (ImGui::Button("Gozat...##npb")) {
+        std::string p = SaveDlg("Hedef klasor sec", "Klasor secimi\0\0", "");
+        if (!p.empty()) { p = DirOfA(p); if (p.empty()) p = "."; snprintf(s_np.folder, sizeof s_np.folder, "%s", p.c_str()); }
+    }
+    // Visual Studio seçimi — İSTERSE seçer, istemezse varsayılan VS2019
+    ImGui::TextUnformatted("Visual Studio (istege bagli — secmezsen VS2019 uretilir):");
+    const char* vsItems[] = { "VS2019 (varsayilan — v142)", "VS2022 (v143)", "VS2017 (v141)", "Secme — otomatik (VS2019 cozumu)" };
+    ImGui::SetNextItemWidth(-1);
+    ImGui::Combo("##npvs", &s_np.vsSel, vsItems, IM_ARRAYSIZE(vsItems));
+    // motor + tema
+    {
+        const char* bes[] = { "DirectX 11", "DirectX 9", "DirectX 10", "DirectX 12", "OpenGL 3" };
+        const char* ths[6];
+        for (auto& t : theme::List()) ths[t.id] = t.name;
+        ImGui::TextUnformatted("Motor / Tema:");
+        ImGui::SetNextItemWidth(-95);
+        ImGui::Combo("##npbe", &s_np.backend, bes, IM_ARRAYSIZE(bes));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90);
+        ImGui::Combo("##npth", &s_np.theme, ths, 6);
+    }
+    ImGui::Checkbox("Uretince Visual Studio'da ac", &s_np.openAfter);
+    // SDK durumu
+    {
+        std::string st = sdkint::StatusText();
+        bool ok = sdkint::IsInstalled();
+        ImGui::PushStyleColor(ImGuiCol_Text, ok ? IM_COL32(120, 220, 140, 255) : IM_COL32(240, 160, 90, 255));
+        ImGui::TextWrapped("ImGui SDK: %s  [%s]", st.c_str(), sdkint::SdkRoot().c_str());
+        ImGui::PopStyleColor();
+        if (!ok) {
+            ImGui::SameLine();
+            if (ImGui::Button("SDK'yi Kur (editorden)")) {
+                std::string e;
+                int n = sdkint::InstallFromEditor(&e);
+                s_np.sdkRefresh++;
+                s_np.msg = n >= 0 ? ("SDK kuruldu: " + std::to_string(n) + " dosya") : ("SDK kurulamadi: " + e);
+                s_np.msgOk = n >= 0 ? 1 : 0;
+            }
         } else {
-            // \303\247\303\266z\303\274m yolu diskte bulunamad\304\261 — klas\303\266r taramas\304\261 iste
-            s_w.connectMsg = "\303\207\303\266z\303\274m .sln yolu bulunamad\304\261 — dosya se\303\247im diyalo\304\237u a\303\247\304\261l\304\261yor.";
-            std::string sln = OpenDlg("Visual Studio \303\207\303\266z\303\274m\303\274 (.sln) se\303\247", "\303\207\303\266z\303\274m\303\274 dosyas\304\261\0*.sln\0T\303\274m dosyalar\0*.*\0");
-            if (!sln.empty() && vsint::Connect(sln, "")) {
-                s_status = "VS ba\304\237land\304\261: " + sln;
-                vsint::OpenSolution(sln);   // Windows'ta VS'yi a\303\247ar
-                es->welcome = 0;
-            } else s_w.connectMsg = "Ba\304\237lan\304\261lamad\304\261 — VS'siz devam edin.";
+            ImGui::SameLine();
+            if (ImGui::Button("SDK Klasoru##np")) sdkint::OpenSdkFolder();
         }
     }
-    ImGui::EndDisabled();
-    ImGui::TextWrapped("Ba\304\237lan\304\261nca \303\247\303\266z\303\274mdeki proje klas\303\266r\303\274ne \303\274retim yap\304\261l\304\261r ve VS penceresi \303\266ne getirilir.");
-    if (!s_w.connectMsg.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(240, 120, 90, 255));
-        ImGui::TextWrapped("%s", s_w.connectMsg.c_str());
+    if (!s_np.msg.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, s_np.msgOk ? IM_COL32(120, 220, 140, 255) : IM_COL32(245, 120, 90, 255));
+        ImGui::TextWrapped("%s", s_np.msg.c_str());
         ImGui::PopStyleColor();
     }
-    ImGui::Separator();
-
-    ImGui::TextUnformatted("2) \303\226nceki tasar\304\261m\304\261 a\303\247:");
-    if (ImGui::Button("A\303\247 (.imgod / Forms.info)")) {
-        std::string p = OpenDlg("Proje a\303\247", "IMGUI GOD projesi\0*.imgod\0Forms.info\0Forms.info\0T\303\274m dosyalar\0*.*\0");
-        if (!p.empty() && forms::LoadProject(p)) {
-            s_status = "A\303\247\304\261ld\304\261: " + p;
-            es->welcome = 0;
-        } else if (!p.empty()) s_status = "A\303\247\304\261lamad\304\261: " + p;
+    // BÜYÜK düğme — "buttona tıkladığımda VS2019 açılsın"
+    {
+        bool valid = projmgr::IsValidName(s_np.name);
+        ImGui::BeginDisabled(!valid);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.42f, 0.22f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.55f, 0.28f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.62f, 0.33f, 1.0f));
+        if (ImGui::Button("PROJEYI OLUSTUR — VS2019 C++ cozumu (.sln + .vcxproj)", ImVec2(-1, 40)))
+            DoCreateProject(es);
+        ImGui::PopStyleColor(3);
+        ImGui::EndDisabled();
+        if (!valid && s_np.name[0])
+            ImGui::TextDisabled("Gecerli bir isim girin: harf ile baslar, bos degil (orn: DenemImgui)");
     }
-    ImGui::Separator();
+    (void)inWelcome;
+}
 
-    ImGui::TextUnformatted("3) VEYA VS'siz devam:");
-    if (ImGui::Button("VS'siz bo\305\237 formla devam et", ImVec2(240, 34))) {
-        es->welcome = 0;
-        s_status = "VS'siz mod — bo\305\237 Form1";
+// ---------------------------------------------------------------------------
+//  v7 — Projelerim tablosu (welcome + diyaloğunda ortak)
+static void DrawProjectsTable(EditorState* es) {
+    auto& hist = projmgr::History();
+    projmgr::RemoveMissing();
+    if (hist.empty()) {
+        ImGui::TextDisabled("(henuz proje uretilmedi — ustteki formdan ilk projenizi olusturun)");
+        return;
     }
-    ImGui::Separator();
-    ImGui::Text("Edit\303\266r grafik motoru: %s   (tam s\303\274r\303\274m seti \303\274retimde: DX9/DX10/DX11/DX12/OpenGL3)",
-                BackendNameA((EditorBackend)es->editorBackend));
+    static ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                                ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
+    float actW = ImGui::GetContentRegionAvail().x;
+    if (ImGui::BeginTable("##projhist", 7, tf, ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 9 + 8))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Ad", ImGuiTableColumnFlags_WidthFixed, actW * 0.15f);
+        ImGui::TableSetupColumn("Olusturulma", ImGuiTableColumnFlags_WidthFixed, actW * 0.12f);
+        ImGui::TableSetupColumn("Son Acilis", ImGuiTableColumnFlags_WidthFixed, actW * 0.12f);
+        ImGui::TableSetupColumn("VS", ImGuiTableColumnFlags_WidthFixed, actW * 0.05f);
+        ImGui::TableSetupColumn("Motor", ImGuiTableColumnFlags_WidthFixed, actW * 0.09f);
+        ImGui::TableSetupColumn("Klasor", ImGuiTableColumnFlags_WidthFixed, actW * 0.30f);
+        ImGui::TableSetupColumn("Eylemler", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < hist.size(); i++) {
+            auto& e = hist[i];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Selectable(e.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
+            if (ImGui::IsItemHovered()) StatusUpdate(e.sln);
+            if (ImGui::IsItemClicked() && ImGui::IsMouseDoubleClicked(0)) {
+                std::string err;
+                if (projmgr::OpenInVS(e, &err)) s_status = "VS acildi: " + e.sln;
+                else { s_np.msg = "VS acilamadi: " + err; s_np.msgOk = 0; }
+            }
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(e.created.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(e.lastOpened.c_str());
+            ImGui::TableNextColumn(); ImGui::Text("%s", e.vsYear ? std::to_string(e.vsYear).c_str() : "oto");
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(BackendNameA((EditorBackend)e.backend));
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", e.dir.c_str());
+            ImGui::TableNextColumn();
+            // eylem düğmeleri — Faz 2.30 ruhu: tıkla → VS2019 açılır
+            if (ImGui::SmallButton((std::string("VS'de Ac##p") + std::to_string(i)).c_str())) {
+                std::string err;
+                if (projmgr::OpenInVS(e, &err)) s_status = "VS acildi: " + e.sln;
+                else { s_np.msg = "VS acilamadi: " + err; s_np.msgOk = 0; }
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton((std::string("Klasor##p") + std::to_string(i)).c_str()))
+                projmgr::OpenFolder(e);
+            ImGui::SameLine();
+            if (ImGui::SmallButton((std::string("Tasarim##p") + std::to_string(i)).c_str())) {
+                if (projmgr::LoadDesign(e)) {
+                    s_status = "Tasarim yuklendi: " + e.name;
+                    if (es) es->welcome = 0;
+                } else s_status = "Tasarim bulunamadi: " + JoinPathA(e.dir, "Forms.info");
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton((std::string("Yaz##p") + std::to_string(i)).c_str())) {
+                std::string err;
+                if (projmgr::UpdateProject(e, &err)) s_status = "Tasarim projeye yazildi: " + e.name;
+                else { s_np.msg = "Yazilamadi: " + err; s_np.msgOk = 0; }
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton((std::string("Sil##p") + std::to_string(i)).c_str())) {
+                projmgr::Remove(i);
+                s_status = "Gecisten silindi (diskteki proje durur)";
+                break;   // iterasyon bozuldu — tablo yeniden kurulur
+            }
+        }
+        ImGui::EndTable();
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  v7 — bağımsız diyaloglar (editör modundan menü/araç çubuğu ile)
+static void DrawNewProjectDialog(EditorState* es) {
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f - 330, ImGui::GetIO().DisplaySize.y * 0.5f - 240), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(660, 480), ImGuiCond_FirstUseEver);
+    bool open = s_newProjOpen;
+    if (ImGui::Begin("Yeni Proje Olustur (VS2019 C++)", &open, ImGuiWindowFlags_NoCollapse)) {
+        DrawNewProjectForm(es, false);
+    }
     ImGui::End();
-    // diyalog mesajları metinleri düzgün yaz: yukarıda escape kullanıldı — karakter sorunu yok (utf-8 kaynak)
+    s_newProjOpen = open;
+}
+static void DrawProjectsDialog(EditorState* es) {
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f - 440, ImGui::GetIO().DisplaySize.y * 0.5f - 240), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(880, 520), ImGuiCond_FirstUseEver);
+    bool open = s_projectsOpen;
+    if (ImGui::Begin("Projelerim — Gecmis", &open, ImGuiWindowFlags_NoCollapse)) {
+        ImGui::TextWrapped("UI editorunden olusturulan tum projeler (%u kayit) — cift tiklama = VS'de ac:",
+                           (unsigned)projmgr::Count());
+        ImGui::Separator();
+        DrawProjectsTable(es);
+    }
+    ImGui::End();
+    s_projectsOpen = open;
+}
+
+// ---------------------------------------------------------------------------
+//  başlangıç ekranı — v7: YENİ PROJE + PROJELERİM + (eski) VS bağlan/aç akışları
+static void DrawWelcome(EditorState* es, ImGuiIO& io) {
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f - 420, io.DisplaySize.y * 0.5f - 350));
+    ImGui::SetNextWindowSize(ImVec2(840, 700));
+    ImGui::Begin("IMGUI GOD SSS TIER — Baslangic", nullptr,
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(90, 220, 120, 255));
+    ImGui::TextUnformatted("IMGUI GOD SSS TIER v7 — UI Editoru + VS2019 Proje Olusturucu");
+    ImGui::PopStyleColor();
+    ImGui::TextUnformatted("Isim gir (isterse VS sec) → tam VS2019 C++ cozumu uretilir; ImGui SDK %APPDATA%\\imgui_sdk'den baglanir.");
+    ImGui::Separator();
+
+    // kaydırılabilir gövde
+    ImGui::BeginChild("##wscroll", ImVec2(0, -34), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar ? 0 : 0);
+    // ---- 1) YENİ PROJE ----
+    if (ImGui::CollapsingHeader("1) YENI PROJE OLUSTUR (VS2019 C++ cozumu)", ImGuiTreeNodeFlags_DefaultOpen)) {
+        DrawNewProjectForm(es, true);
+        ImGui::Separator();
+    }
+    // ---- 2) PROJELERİM ----
+    if (ImGui::CollapsingHeader("2) PROJELERIM — GECMIS (editor urettikleri)", ImGuiTreeNodeFlags_DefaultOpen)) {
+        DrawProjectsTable(es);
+        ImGui::Separator();
+    }
+    // ---- 3) çalışan VS'ye bağlan (özgün Faz 2.30 akışı) ----
+    if (ImGui::CollapsingHeader("3) CALISAN VISUAL STUDIO'YA BAGLAN (Faz 2.30 akisi)")) {
+        if (!s_w.scanned) { s_w.insts = vsint::Enumerate(); s_w.scanned = true; }
+        if (!s_w.insts.empty()) {
+            const char* names[64];
+            static char bufs[64][160];
+            for (size_t i = 0; i < s_w.insts.size() && i < 64; i++) {
+                snprintf(bufs[i], sizeof bufs[i], "PID %lu — %s", s_w.insts[i].pid, s_w.insts[i].title.c_str());
+                names[i] = bufs[i];
+            }
+            ImGui::SetNextItemWidth(-1);
+            ImGui::ListBox("##vs", &s_w.sel, names, (int)(s_w.insts.size() < 64 ? s_w.insts.size() : 64), 4);
+        } else {
+            ImGui::TextDisabled("(Calisan Visual Studio bulunamadi — devenv.exe)");
+        }
+        if (ImGui::Button("Yenile")) { s_w.insts = vsint::Enumerate(); s_w.sel = 0; }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(s_w.insts.empty() || s_w.sel >= (int)s_w.insts.size());
+        if (ImGui::Button("VS'ye Baglan")) {
+            auto& inst = s_w.insts[s_w.sel];
+            if (!inst.solutionPath.empty() && vsint::Connect(inst.solutionPath, "")) {
+                s_status = "VS baglandi: " + inst.solutionPath;
+                g_modelDirty = true;
+                es->welcome = 0;
+            } else {
+                s_w.connectMsg = "Cozum .sln yolu bulunamadi — dosya secim diyalogu aciliyor.";
+                std::string sln = OpenDlg("Visual Studio Cozumu (.sln) sec", "Cozum dosyasi\0*.sln\0Tum dosyalar\0*.*\0");
+                if (!sln.empty() && vsint::Connect(sln, "")) {
+                    s_status = "VS baglandi: " + sln;
+                    vsint::OpenSolution(sln);
+                    es->welcome = 0;
+                } else s_w.connectMsg = "Baglanilamadi — VS'siz devam edin.";
+            }
+        }
+        ImGui::EndDisabled();
+        if (!s_w.connectMsg.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(240, 120, 90, 255));
+            ImGui::TextWrapped("%s", s_w.connectMsg.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::Separator();
+    }
+    // ---- 4) önceki tasarım + boş form ----
+    if (ImGui::CollapsingHeader("4) ONCEKI TASARIMI AC / BOS FORMLA DEVAM")) {
+        if (ImGui::Button("Ac (.imgod / Forms.info)")) {
+            std::string p = OpenDlg("Proje ac", "IMGUI GOD projesi\0*.imgod\0Forms.info\0Forms.info\0Tum dosyalar\0*.*\0");
+            if (!p.empty() && forms::LoadProject(p)) { s_status = "Acildi: " + p; es->welcome = 0; }
+            else if (!p.empty()) s_status = "Acilamadi: " + p;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("VS'siz bos formla devam et", ImVec2(240, 0))) {
+            es->welcome = 0;
+            s_status = "VS'siz mod — bos Form1";
+        }
+    }
+    ImGui::EndChild();
+    // alt bilgi satırı
+    ImGui::Separator();
+    ImGui::Text("SDK: %s | Editor motoru: %s (uretimde: DX9/DX10/DX11/DX12/OpenGL3)",
+                sdkint::StatusText().c_str(),
+                BackendNameA((EditorBackend)(es ? es->editorBackend : 0)));
+    ImGui::End();
 }
 
 // ---------------------------------------------------------------------------
@@ -503,9 +740,24 @@ static void HandleShortcuts(ImGuiIO& io) {
         }
         else if (ImGui::IsKeyPressed(ImGuiKey_S, false)) DoSave(false);
         else if (ImGui::IsKeyPressed(ImGuiKey_O, false)) DoOpen();
-        else if (ImGui::IsKeyPressed(ImGuiKey_N, false)) DoNewProject();
+        else if (ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+            // Ctrl+N → yeni tasarım; Ctrl+Shift+N → v7 yeni VS2019 projesi
+            if (io.KeyShift) s_newProjOpen = true;
+            else DoNewProject();
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_P, false) && io.KeyShift) s_projectsOpen = true;
     } else {
         if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) s_genDialog = true;
+        else if (ImGui::IsKeyPressed(ImGuiKey_F7, false)) {
+            if (!projmgr::History().empty()) {
+                std::string err;
+                if (projmgr::UpdateProject(projmgr::History()[0], &err))
+                    s_status = "Tasarim yazildi: " + projmgr::History()[0].name;
+                else s_status = "Yazilamadi: " + err;
+            } else s_status = "Once 'Yeni Proje Olustur' ile bir proje yarat";
+        }
+        else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false) && io.KeyShift) { s_newProjOpen = true; }   // (yedek — bazı düzenlerde Shift Ctrl'yi düşürür)
+        else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_P, false) && io.KeyShift) { s_projectsOpen = true; }
         else if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) g_gridVisible = !g_gridVisible;
         else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !g_model.selList.empty()) {
             // Del — seçili NESNELERİ sil (form seçiliyken formu silmez)
@@ -618,9 +870,46 @@ static void SelftestStep() {
         else if (cmd == "newform") { forms::NewForm(); }
         else if (cmd == "save") { std::string p; std::getline(iss, p); p = TrimA(p); forms::SaveProjectAs(p); }
         else if (cmd == "savefolder") { std::string p; std::getline(iss, p); p = TrimA(p); forms::SaveFolderProject(p); }
-        else if (cmd == "gen") { std::string p; std::getline(iss, p); p = TrimA(p); codegen::EmitProject(p); }
+        else if (cmd == "gen") { std::string p; std::getline(iss, p); p = TrimA(p);
+            // v6 test uyumluluğu: "gen" klasik KOPYA modunda üretir (imgui/ projeye kopyalanır).
+            // SDK-referans modu "projcreate" ile test edilir.
+            codegen::g_settings.useSdk = false;
+            codegen::EmitProject(p); }
+        else if (cmd == "gensdk") { std::string p; std::getline(iss, p); p = TrimA(p);
+            codegen::g_settings.useSdk = true;
+            codegen::EmitProject(p); }
         else if (cmd == "theme") { int t; iss >> t; theme::Apply(t); }
         else if (cmd == "genbackend") { int b; iss >> b; codegen::g_settings.backend = b; }
+        // ---- v7: proje yöneticisi akış testleri ----
+        else if (cmd == "projcreate") {
+            // projcreate <ad> [vsYili] [backend] — klasör: <cwd>/V7Projeler
+            std::string n; int vy = 2019, be = 0;
+            iss >> n >> vy >> be;
+            projmgr::CreateParams p;
+            p.name = n;
+            p.folder = JoinPathA(g_exeDirA.empty() ? "." : g_exeDirA, "V7Projeler");
+            p.vsYear = vy; p.backend = be; p.openAfter = false;
+            std::string err;
+            bool ok = projmgr::CreateProject(p, &err);
+            s_status = ok ? ("PROJCREATE-OK " + n) : ("PROJCREATE-FAIL " + n + " " + err);
+        }
+        else if (cmd == "projcount") { int n; iss >> n;
+            size_t a = projmgr::Count();
+            s_status = (a == (size_t)n) ? ("PROJCOUNT-OK " + std::to_string(a))
+                                        : ("PROJCOUNT-FAIL " + std::to_string(a) + " (" + std::to_string(n) + " bekleniyordu)");
+        }
+        else if (cmd == "projload") { int i; iss >> i;
+            s_status = (i >= 0 && (size_t)i < projmgr::Count() && projmgr::LoadDesign(projmgr::History()[i]))
+                        ? "PROJLOAD-OK" : "PROJLOAD-FAIL";
+        }
+        else if (cmd == "projupdate") { int i; iss >> i;
+            std::string err;
+            s_status = (i >= 0 && (size_t)i < projmgr::Count() && projmgr::UpdateProject(projmgr::History()[i], &err))
+                        ? "PROJUPDATE-OK" : ("PROJUPDATE-FAIL " + err);
+        }
+        else if (cmd == "sdkcheck") {
+            s_status = sdkint::IsInstalled() ? ("SDK-OK " + sdkint::StatusText()) : "SDK-FAIL";
+        }
         else if (cmd == "projname") { std::string n; iss >> n; codegen::g_settings.projectName = n; }
         else if (cmd == "wait") { int k; iss >> k; s_selftestWaitUntil = s_selftestFrame + k; return; }
         else if (cmd == "arm") { std::string t; iss >> t; canvas::ArmTool(t); s_status = "ARM: " + t; }
@@ -1022,6 +1311,29 @@ void Draw(EditorState* es, ImGuiIO& io) {
             if (ImGui::MenuItem("\303\207\304\261k\305\237\304\261\305\237")) PostQuitMessage(0);
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Proje")) {
+            if (ImGui::MenuItem("Yeni Proje Olustur (VS2019)...", "Ctrl+Shift+N")) s_newProjOpen = true;
+            if (ImGui::MenuItem("Projelerim — Gecmis...", "Ctrl+Shift+P")) s_projectsOpen = true;
+            ImGui::Separator();
+            if (ImGui::MenuItem("Tasarimi Projeye Yaz (F7)")) {
+                // aktif geçmiş girdisine güncel tasarımı bas
+                if (!projmgr::History().empty()) {
+                    std::string err;
+                    if (projmgr::UpdateProject(projmgr::History()[0], &err))
+                        s_status = "Tasarim yazildi: " + projmgr::History()[0].name;
+                    else s_status = "Yazilamadi: " + err;
+                } else s_status = "Once 'Yeni Proje Olustur' ile bir proje yarat";
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("ImGui SDK Klasorunu Ac (%APPDATA%\\imgui_sdk)")) sdkint::OpenSdkFolder();
+            if (ImGui::MenuItem("ImGui SDK'yi Kur / Yenile")) {
+                std::string e;
+                int n = sdkint::InstallFromEditor(&e);
+                s_status = n >= 0 ? ("SDK kuruldu: " + std::to_string(n) + " dosya — " + sdkint::SdkRoot())
+                                  : ("SDK kurulamadi: " + e);
+            }
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("D\303\274zen")) {
             ImGui::BeginDisabled(!g_model.CanUndo());
             if (ImGui::MenuItem("Geri Al", "Ctrl+Z")) g_model.Undo();
@@ -1102,6 +1414,10 @@ void Draw(EditorState* es, ImGuiIO& io) {
         ToolbarSep();
         if (ToolbarButton("\303\234ret", "Kod \303\234ret (F6)")) s_genDialog = true;
         ToolbarSep();
+        if (ToolbarButton("Projelerim", "Projelerim — gecmis (Ctrl+Shift+P)")) s_projectsOpen = true;
+        ImGui::SameLine();
+        if (ToolbarButton("Yeni Proje", "Yeni VS2019 C++ projesi olustur (Ctrl+Shift+N)")) s_newProjOpen = true;
+        ToolbarSep();
         // 6. TUR: tek tıkla "Yazı/Seçenek" yan-metinlerini aç/kapa (en sık kullanılan
         // ayarlardan biri — menüden aramak istemeyen için araç çubuğunda da var).
         {
@@ -1170,6 +1486,8 @@ void Draw(EditorState* es, ImGuiIO& io) {
 
     // diyaloglar
     if (s_genDialog) DrawGenDialog();
+    if (s_newProjOpen) DrawNewProjectDialog(es);
+    if (s_projectsOpen) DrawProjectsDialog(es);
     if (s_aboutOpen) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f - 260, io.DisplaySize.y * 0.5f - 140), ImGuiCond_FirstUseEver);
         ImGui::Begin("Hakk\304\261nda", &s_aboutOpen, ImGuiWindowFlags_NoSavedSettings);

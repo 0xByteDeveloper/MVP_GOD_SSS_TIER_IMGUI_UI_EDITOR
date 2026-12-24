@@ -1,65 +1,82 @@
-# IMGUI GOD SSS TIER — UI Editör ve Kod Üreticisi (v1.6 — 6. Tur Düzeltmeleri)
+# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu (v7)
 
-M2GodWin32 Faz 2.13 (Win32 UI editör + VS2019 kod üreticisi) evreninin **saf Dear ImGui** dönüşümü.
-Editör tamamen ImGui ile çizilir; ürettiği proje VS2019 (v142) VEYA MinGW ile derlenir
-(DX9/DX10/DX11/DX12/OpenGL3 motor seçimiyle).
+M2GodWin32 Faz 2.30 evreninin **saf Dear ImGui** dönüşümü: WYSIWYG form tasarımcısı +
+kod üreticisi + **Proje Yöneticisi**. Editör tamamen ImGui ile çizilir; ürettiği projeler
+VS2019/VS2022/VS2017 (v142/v143/v141) VEYA MinGW ile derlenir (DX9/DX10/DX11/DX12/OpenGL3).
+
+## v7 — YENİ: Proje Oluşturucu + Projelerim + imgui_sdk
+
+Kullanıcı talebi: *"proje ismi girip vs2019 C++ sln oluşturucak, projelerim geçmişi olacak...
+AppData Roaming'e imgui_sdk klasörü... proje ayarlarında lib, include olarak eklesin...
+formda bir şeye tıkladığımda VS2019 açılsın."*
+
+1. **YENİ PROJE OLUŞTUR (başlangıç ekranı 1. bölüm / menü Proje / Ctrl+Shift+N)**
+   - Proje adı + konum (varsayılan `%USERPROFILE%\Documents`) + **isteğe bağlı VS seçimi**
+     (VS2019 *varsayılan — v142* / VS2022 — v143 / VS2017 — v141 / **Seçme — otomatik**).
+   - Motor + tema seçimi; "Üretince Visual Studio'da aç" kutusu.
+   - **PROJEYİ OLUŞTUR** düğmesi → tam VS2019 C++ çözümü doğar:
+     `<Konum>/<Ad>/<Ad>.vcxproj` + `.vcxproj.filters` + `<Konum>/<Ad>.sln` +
+     `main.cpp`, `Global.h` (IGOD SDK), `<Form>.cpp/.h`, `Forms.info` (tasarım),
+     `fonts/`, `build_mingw.sh`, `README.md`.
+   - **Düğmeye tıklanınca VS2019 AÇILIR** (vswhere → devenv `<sln>`; Faz 2.30 akışı):
+     `vsint::LaunchSolutionInVS` önce seçilen yılı, sonra VS2019'u, en son `.sln`
+     varsayılan ilişkilendirmesini dener.
+2. **Projelerim — Geçmiş (başlangıç ekranı 2. bölüm / menü Proje / Ctrl+Shift+P)**
+   - Editörden oluşturulan TÜM projeler: ad, oluşturulma, son açılış, VS, motor, klasör.
+   - Satır eylemleri: **VS'de Aç** (devenv) · **Klasör** (explorer) · **Tasarım**
+     (Forms.info'yu editöre geri yükle) · **Yaz** (güncel tasarımı projeye yeniden bas,
+     F7) · **Sil** (geçmişten; disk dokunulmaz). Çift tık = VS'de aç.
+   - Kalıcı: `%APPDATA%\imgui_sdk\editor\projects.json` (LIFO — en yeni başta).
+3. **ImGui SDK = `%APPDATA%\imgui_sdk` (artık her projeye kopya YOK)**
+   - Editör İLK AÇILIŞTA AppData Roaming'de `imgui_sdk` klasörünü KURAR (yanındaki
+     resmî Dear ImGui 1.91.8 paketinden — 18 backend, tümü). Zip'e gerek kalmadan.
+   - `imgui_sdk.zip` (ayrı teslim) aynı içeriği el ile kurmak içindir: `%APPDATA%`'ya
+     açınca `imgui_sdk` klasörü hazır olur.
+   - Üretilen `.vcxproj` SDK'yı REFERANS alır:
+     ```xml
+     <ImGuiSdkRoot Condition="'$(ImGuiSdkRoot)' == ''">$(APPDATA)\imgui_sdk</ImGuiSdkRoot>
+     <AdditionalIncludeDirectories>$(ImGuiSdkRoot)\include;$(ImGuiSdkRoot)\include\backends;...</AdditionalIncludeDirectories>
+     <AdditionalLibraryDirectories>$(ImGuiSdkRoot)\lib;...</AdditionalLibraryDirectories>
+     <ClCompile Include="$(ImGuiSdkRoot)\src\imgui.cpp" /> ... (SDK'dan derlenir)
+     ```
+   - `lib\` başlangıçta boştur (istemeye bağlı `build_imgui_lib.bat` ile `imgui.lib`
+     üretilebilir); projeler SDK kaynaklarını doğrudan derlediği için lib olmadan da
+     derlenir. Eski kopya modu korunur: `gen` selftest komutu / v6 akışı.
+4. **Gizli hata avları (bu tur)**
+   - v6'da başlangıç ekranı HİÇ çizilmiyordu (`welcome=1` iken `nullptr` geçiliyor,
+     `es && es->welcome` koşulu yüzünden) → durum artık her zaman iletilir; `--open`
+     akışındaki gizli null-deref de böylece giderildi.
+   - Üretilen `ImGui::Text(u8"...")` çağrıları printf biçim dizisiydi: metinde `%`
+     olan içerik (`%APPDATA%` gibi) BOZUK basılıyordu → artık `Text("%s", ...)`
+     (canvas'ın zaten yaptığı gibi — tam WYSIWYG).
+   - `build_mingw.sh` SDK çözümlemesi: `IMGOD_SDK` (doğrudan kök) yoksa
+     `APPDATA/imgui_sdk` (MSYS/Git-Bash'te ters bölü düzeltmesiyle).
 
 ## Çalıştırma
-- `Bin/imgod_editor_x64.exe` — hazır derlenmiş x64 editör (DX11; `--backend dx9|dx10|opengl3` ile değişir)
-- Kaynaktan: `./build.sh` (mingw-w64 x86_64-w64-mingw32-g++-posix gerektirir) → `Bin/imgod_editor_x64.exe`
+- `Bin/imgod_editor_x64.exe` — hazır derlenmiş x64 editör (DX11; `--backend dx9|dx10|opengl3`)
+- Kaynaktan: `./build.sh` (x86_64-w64-mingw32-g++-posix) → `Bin/imgod_editor_x64.exe`
+- Kaynak modüller: `imgod json catalog model forms theme vsint sdkint projmgr codegen
+  ui_editor canvas props objstyle editor_main` (v7 yenileri: **sdkint**, **projmgr**)
 
 ## Test paketi
-`cd tests && ./run_tests.sh` (Wine + Xvfb altında; 14 senaryo / 89 doğrulama, hepsi PASS)
+`cd tests && ./run_tests.sh` (Wine + Xvfb altında; **15 senaryo / 106 doğrulama — hepsi PASS**)
+- TEST 15 (v7): SDK otomatik kurulumu, VS2019+VS2022 üretimi, `$(ImGuiSdkRoot)` include/lib
+  yolları, filters, Forms.info, kopya-olmayan referans modu, geçmiş JSON'u ve üretilen
+  projenin **MinGW ile SDK'dan derlenip çalışması** (exe Wine altında ekran görüntüsüyle doğrulandı).
+- Ayrıca taşınabilir mantık testi: `tests/test_v7_logic.cpp` (51 doğrulama — sdkint/projmgr/
+  codegen SDK modu; Linux'ta g++ ile derlenir, Wine gerektirmez).
 
-## 6. TUR DÜZELTMELERİ (kullanıcı raporları)
-1. **"TextBox'u sağa-sola büyütüp küçültebiliyorum ama yukarı-aşağı yapamıyorum"** — ÇÖZÜLDÜ:
-   tek-satır çerçeve ailesi (TextBox/InputText, InputInt, InputFloat, Combo, SliderFloat/Int,
-   DragFloat/Int) artık TAM boyut (W+H). Yükseklik FramePadding ölçeklemesiyle çerçeve satırını
-   büyütür — canvas VE üretilen IGOD sarmalayıcıları AYNI dönüşümü uygular (WYSIWYG).
-   Alt/üst/kenar tutamaçları + NS imleçleri çalışır; özellik panelinde Boyut (w,h) düzenlenir.
-2. **"Nesneleri groupbox'un içine koyamıyorum; koyduğumda nesneler onun içinde değilmiş"** — ÇÖZÜLDÜ:
-   SÜRÜKLE-BIRAK RE-PARENT. Nesne bir konteynerin (Panel/ChildWindow/GroupBox/TabBar) içine
-   bırakılınca onun ÇOCUĞU olur — WinForms/M2God tasarımcı davranışı:
-   - Konteyner taşınır → içindekiler DE hareket eder (parent-göreli koordinat).
-   - TabBar'a bırakılan nesne AKTİF sekmenin çocuğu olur (TabOwner otomatik).
-   - Konteyner DIŞINA bırakılınca FORMA döner (koordinat çevrimi otomatik).
-   - Özellik panelinde "Ebeveyn" satırı görünürlüğü (hangi konteynerin içinde olduğu belli).
-   - Tek-tık yerleştirmede en İÇTEKİ konteyner hedeflenir (GroupBox başlık alanı dahil tıklanır).
-3. **"Groupbox'u küçülttüğümde buttonu hâlâ görmeye devam ediyorum"** — ÇÖZÜLDÜ:
-   konteyner çocukları artık konteyner yüzeyine KIRPILIR (BeginChild klip yüzeyi — hem çizim hem
-   hit-test). Küçülen groupbox'ın dışına taşan çocuk görünmez VE tıklanamaz (rubber band da
-   yakalamaz). Parent ilişkisi KORUNUR (tekrar büyütünce çocuk geri görünür).
-4. **"Yanındaki stringleri (Yazı/Seçenek) bir ayar ile kapatabileyim"** — ÇÖZÜLDÜ:
-   **Nesne Etiketleri (yan metinler)** ayarı: Görünüm menüsü + araç çubuğu düğmesi
-   ("Etiketler: AÇIK/GİZLİ"). Kapatılınca denetimlerin YANINDAKİ metinler kalkar — canvas VE
-   üretilen kod aynı şekilde etiketsiz çizer (u8"##ad" kimliği → ID çakışması yok).
-   İçerik metinleri (düğme yazısı, Text, başlıklar, sekme adları) KORUNUR.
-5. GİZLİ HATALAR (proaktif tespit — "başka sorun ve eksik varsa tespit et çöz"):
-   - **Araç çubuğu satır-kırılma hatası**: `SameLine()+Separator()` kombinasyonu düğmeleri satırlara
-     sarıp 30px'lik araç çubuğundan taşıyordu — Geri/İleri/Sil/Üret + durum metni GÖRÜNMEZDİ.
-     Yeni ToolbarSep: dikey çizgi draw-list + Dummy yer tutucu → tüm araç çubuğu TEK satırda.
-   - **Z-sırası (hit-test) hatası**: "en derin kazanır" kuralı, konteyner çocuğunun, ÜZERİNE
-     çizilmiş form-seviyesi nesneden tıklamayı ÇALMASINA yol açıyordu. Konteyner hit
-     dikdörtgenleri artık çocuklarından ÖNCE kayıtlanır → "son çizilen kazanır" = GERÇEK görsel
-     z-sırası (WinForms davranışı).
-   - **GroupBox çerçeve/başlık kayması (canvas + üretilen kod)**: çocuklar çizildikten SONRA
-     GetItemRectMin alınıyordu → SON ÇOCUĞUN dikdörtgeni geliyordu: çerçeve yanlış yerde, başlık
-     son çocuğun ÜZERİNE çizilirdi. Artık child penceresinin KENDİ dikdörtgeninden alınır
-     (canvas'ta ImGuiWindow::Rect, üretilen Global.h'de GetWindowPos/GetWindowSize — WYSIWYG).
-   - Özellik paneli: çerçeve ailesi/Checkbox/Radio için yükseklik "0" gösterimi kaldırıldı
-     (gerçek çizim yüksekliğiyle senkron); katalogda Height/Width özellikleri eksiksiz.
+## Dosyalar
+```
+src/sdkint.{h,cpp}    ImGui SDK yöneticisi (%APPDATA%\imgui_sdk kurulum/sorgu/bat)
+src/projmgr.{h,cpp}   Proje Yöneticisi (oluşturma + geçmiş + VS açma + tasarım yaz/oku)
+src/vsint.{h,cpp}     +vswhere keşfi (2017/2019/2022) + devenv başlatma + yedek yollar
+src/codegen.cpp       SDK-referanslı .vcxproj/.filters/.sln (v141/v142/v143) + %s güvenli metin
+src/ui_editor.cpp     Başlangıç ekranı v7 (yeni proje + Projelerim) + Proje menüsü + F7/Ctrl+Shift+N/P
+imgui/                Resmî Dear ImGui 1.91.8 (çekirdek + TÜM backend'ler — SDK kurulum kaynağı)
+tests/                15 Wine senaryosu + test_v7_logic.cpp + make_sdk.cpp (imgui_sdk.zip üretici)
+```
 
-## Önceki turların özü (hatırlatma)
-- 5. tur: TabBar/Text/Checkbox/Separator boyutları · derinlik hit-test · TextBox araç kutusunda ·
-  araç kutusu ÖĞE bazlı arama · nötr gri editör kroması · ListBox/Combo görsel boyut.
-- Önceki: tek yerleştirme + ESC iptal · çoklu seçim/rubber band/ok tuşları/Del/Ctrl+XCV (yeni
-  adlar TİP sayaçlı) · sağ tık menüsü (Öne Getir/Arkaya Gönder) · form min/max sınırları ·
-  tutamaç imleçleri · WYSIWYG üretim teması · renk/stil özellikleri (objstyle) · .imgod JSON
-  kayıt/yükleme · çok form park/unpark · VS2019 .sln/.vcxproj + MinGW build_mingw.sh ·
-  3 özel tema (GOD OPS / Midnight Steel / Ammo Tan; Ruby Graphite vb. Win32 temaları YOK).
-
-## Klasörler
-- `src/` — editör kaynakları (canvas, model, katalog, codegen, tema, paneller…)
-- `imgui/` — Dear ImGui 1.91.8 + backend'ler (win32, dx9/10/11/12, opengl3)
-- `tests/` — 15 selftest senaryosu + run_tests.sh (89 doğrulama)
-- `fonts/` — DejaVu (Türkçe karakter desteği)
+## Sürüm notları
+- v7: proje oluşturucu + geçmiş + imgui_sdk referans modu (bu dosya)
+- v6: TextBox dikey boyut, groupbox reparent/kırpma, etiket gizleme (önceki README'ler zip içinde)

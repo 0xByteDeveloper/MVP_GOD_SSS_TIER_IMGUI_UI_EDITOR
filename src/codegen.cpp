@@ -143,7 +143,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
         if (it != c->events.end() && !it->second.empty())
             ctx.body << "    if (ImGui::IsItemHovered()) " << it->second << "();\n";
         if (!StrOf(c, "Tooltip", "").empty())
-            ctx.body << "    if (ImGui::IsItemHovered()) ImGui::SetTooltip(" << UPlain(StrOf(c, "Tooltip", "")) << ");\n";
+            ctx.body << "    if (ImGui::IsItemHovered()) ImGui::SetTooltip(\"%s\", " << UPlain(StrOf(c, "Tooltip", "")) << ");\n";
         ctx.decls << "    // " << c->name << " : Button — tasarım: " << StrOf(c, "Text", "") << "\n";
     }
     else if (t == "Checkbox") {
@@ -285,8 +285,10 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
             if (c->w > 0) {
                 ctx.body << "    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + " << FNum((double)c->w) << ");\n";
             }
-            if (c->GetB("Wrapped") && c->w <= 0) ctx.body << "    ImGui::TextWrapped(" << UPlain(StrOf(c, "Text", "Etiket")) << ");\n";
-            else ctx.body << "    ImGui::Text(" << UPlain(StrOf(c, "Text", "Etiket")) << ");\n";
+            // v7: metin '%' içerebilir (%APPDATA% gibi) → daima "%s" ile yaz
+            // (ImGui::Text biçim dizisi bekler — düz geçirmek bozuk çıktı yapar)
+            if (c->GetB("Wrapped") && c->w <= 0) ctx.body << "    ImGui::TextWrapped(\"%s\", " << UPlain(StrOf(c, "Text", "Etiket")) << ");\n";
+            else ctx.body << "    ImGui::Text(\"%s\", " << UPlain(StrOf(c, "Text", "Etiket")) << ");\n";
             if (c->w > 0) ctx.body << "    ImGui::PopTextWrapPos();\n";
         }
         else if (t == "TextColored") {
@@ -296,7 +298,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
             if (c->w > 0) {
                 ctx.body << "    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + " << FNum((double)c->w) << ");\n";
             }
-            ctx.body << "    ImGui::TextColored(" << FVec4(r/255.0f, g/255.0f, b/255.0f, 1.0f) << ", " << UPlain(StrOf(c, "Text", "Renkli etiket")) << ");\n";
+            ctx.body << "    ImGui::TextColored(" << FVec4(r/255.0f, g/255.0f, b/255.0f, 1.0f) << ", \"%s\", " << UPlain(StrOf(c, "Text", "Renkli etiket")) << ");\n";
             if (c->w > 0) ctx.body << "    ImGui::PopTextWrapPos();\n";
         }
         else if (t == "BulletText") {
@@ -311,7 +313,7 @@ static void EmitCtrl(EmitCtx& ctx, const Ctrl* c) {
             // hizalanır (CalcItemWidth). Canvas aynı SetNextItemWidth'ı uygular.
             if (c->w > 0)
                 ctx.body << "    ImGui::SetNextItemWidth(" << FNum((double)c->w) << ");\n";
-            ctx.body << "    ImGui::LabelText(" << ULabel(c, "Text", "Alan") << ", " << UPlain(StrOf(c, "Value", "değer")) << ");\n";
+            ctx.body << "    ImGui::LabelText(" << ULabel(c, "Text", "Alan") << ", \"%s\", " << UPlain(StrOf(c, "Value", "değer")) << ");\n";
         }
     }
     else if (t == "PlotLines" || t == "PlotHistogram") {
@@ -1607,11 +1609,35 @@ std::string EmitMainCpp() {
 
 // ---------------------------------------------------------------------------
 //  .sln / .vcxproj / mingw betiği
+// v7: VS yıl seçimi — sln başlığı ve PlatformToolset seçime uyar
+static const char* ToolsetOf(int year) {
+    if (year == 2017) return "v141";
+    if (year == 2022) return "v143";
+    return "v142";                          // VS2019 (varsayılan)
+}
+static int SlnVerOf(int year) {
+    if (year == 2017) return 15;
+    if (year == 2022) return 17;
+    return 16;                              // VS2019
+}
+static std::string SdkRootNow() {
+    if (!g_settings.sdkRoot.empty()) return g_settings.sdkRoot;
+    // gec çözümümleme: sdkint başlığı buraya çekmek istemiyoruz — çevresel
+    // yedek: APPDATA (sdkint::SdkRoot ile aynı mantık)
+    const char* ad = getenv("APPDATA");
+    if (ad && *ad) {
+        std::string r(ad);
+        while (!r.empty() && (r.back() == '\\' || r.back() == '/')) r.pop_back();
+        if (!r.empty()) return JoinPathA(r, "imgui_sdk");
+    }
+    return "";
+}
 std::string EmitSln(const std::string& pn) {
     std::string guid = "8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942"; // VC++ proje tipi
+    int vsv = SlnVerOf(g_settings.vsYear);
     std::ostringstream o;
     o << "Microsoft Visual Studio Solution File, Format Version 12.00\n";
-    o << "# Visual Studio Version 16\nVisualStudioVersion = 16.0.30330.148\n";
+    o << "# Visual Studio Version " << vsv << "\nVisualStudioVersion = " << vsv << ".0.30330.148\n";
     o << "Project(\"{" << guid << "}\") = \"" << pn << "\", \"" << pn << "\\" << pn << ".vcxproj\", \"{A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D}\"\nEndProject\n";
     o << "Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n";
     o << "\t\tDebug|x64 = Debug|x64\n\t\tRelease|x64 = Release|x64\n";
@@ -1654,6 +1680,7 @@ static std::string BackendImpl() {
 }
 
 std::string EmitVcxproj(const std::string& pn) {
+    bool sdk = g_settings.useSdk && !SdkRootNow().empty();
     std::ostringstream o;
     o << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     o << "<Project DefaultTargets=\"Build\" ToolsVersion=\"16.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n";
@@ -1665,20 +1692,38 @@ std::string EmitVcxproj(const std::string& pn) {
     o << "  </ItemGroup>\n";
     o << "  <PropertyGroup Label=\"Globals\">\n    <ProjectGuid>{A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D}</ProjectGuid>\n";
     o << "    <RootNamespace>" << pn << "</RootNamespace>\n    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>\n  </PropertyGroup>\n";
+    // v7: SDK koku tek noktadan - %APPDATA%\imgui_sdk (kullanici makrosu)
+    if (sdk) {
+        o << "  <PropertyGroup Label=\"UserMacros\">\n";
+        o << "    <ImGuiSdkRoot Condition=\"'$(ImGuiSdkRoot)' == ''\">$(APPDATA)\\imgui_sdk</ImGuiSdkRoot>\n";
+        o << "  </PropertyGroup>\n";
+    }
     o << "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\n";
+    const char* toolset = ToolsetOf(g_settings.vsYear);
     auto Cfg = [&](const char* cfg, const char* plat, bool debug) {
         o << "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='" << cfg << "|" << plat << "'\" Label=\"Configuration\">\n";
         o << "    <ConfigurationType>Application</ConfigurationType>\n    <UseDebugLibraries>" << (debug ? "true" : "false") << "</UseDebugLibraries>\n";
-        o << "    <PlatformToolset>v142</PlatformToolset>\n    <CharacterSet>Unicode</CharacterSet>\n  </PropertyGroup>\n";
+        o << "    <PlatformToolset>" << toolset << "</PlatformToolset>\n    <CharacterSet>Unicode</CharacterSet>\n  </PropertyGroup>\n";
     };
     Cfg("Debug", "Win32", true); Cfg("Release", "Win32", false);
     Cfg("Debug", "x64", true); Cfg("Release", "x64", false);
     o << "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.props\" />\n";
     auto Link = [&](const char* cfg, const char* plat, const char* outdir) {
         o << "  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='" << cfg << "|" << plat << "'\">\n";
-        o << "    <ClCompile>\n      <WarningLevel>Level3</WarningLevel>\n      <LanguageStandard>stdcpp17</LanguageStandard>\n      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>\n    </ClCompile>\n";
-        o << "    <Link>\n      <SubSystem>Windows</SubSystem>\n      <AdditionalDependencies>" << BackendLibsVcx() << ";%(AdditionalDependencies)</AdditionalDependencies>\n    </Link>\n";
-        o << "    <PostBuildEvent>\n      <Command>xcopy /E /I /Y \"$(ProjectDir)imgui\" \"$(OutDir)imgui\" 2&gt;nul\nexit 0</Command>\n    </PostBuildEvent>\n";
+        o << "    <ClCompile>\n      <WarningLevel>Level3</WarningLevel>\n      <LanguageStandard>stdcpp17</LanguageStandard>\n";
+        if (sdk)
+            o << "      <AdditionalIncludeDirectories>$(ImGuiSdkRoot)\\include;$(ImGuiSdkRoot)\\include\\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n";
+        o << "      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>\n    </ClCompile>\n";
+        o << "    <Link>\n      <SubSystem>Windows</SubSystem>\n";
+        if (sdk)
+            o << "      <AdditionalLibraryDirectories>$(ImGuiSdkRoot)\\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>\n";
+        o << "      <AdditionalDependencies>" << BackendLibsVcx() << ";%(AdditionalDependencies)</AdditionalDependencies>\n    </Link>\n";
+        if (sdk) {
+            // v7: fonts klasorunu ciktiya tasi (Turkce glifler calisma aninda da hazir)
+            o << "    <PostBuildEvent>\n      <Command>xcopy /E /I /Y \"$(ProjectDir)fonts\" \"$(OutDir)fonts\" 2&gt;nul\nexit 0</Command>\n    </PostBuildEvent>\n";
+        } else {
+            o << "    <PostBuildEvent>\n      <Command>xcopy /E /I /Y \"$(ProjectDir)imgui\" \"$(OutDir)imgui\" 2&gt;nul\nxcopy /E /I /Y \"$(ProjectDir)fonts\" \"$(OutDir)fonts\" 2&gt;nul\nexit 0</Command>\n    </PostBuildEvent>\n";
+        }
         o << "  </ItemDefinitionGroup>\n";
     };
     Link("Debug", "Win32", "Debug"); Link("Release", "Win32", "Release");
@@ -1687,27 +1732,84 @@ std::string EmitVcxproj(const std::string& pn) {
     o << "  <ItemGroup>\n";
     o << "    <ClCompile Include=\"main.cpp\" />\n";
     for (auto& f : forms::All()) o << "    <ClCompile Include=\"" << f.name << ".cpp\" />\n";
-    o << "    <ClCompile Include=\"imgui\\imgui.cpp\" />\n";
-    o << "    <ClCompile Include=\"imgui\\imgui_draw.cpp\" />\n";
-    o << "    <ClCompile Include=\"imgui\\imgui_tables.cpp\" />\n";
-    o << "    <ClCompile Include=\"imgui\\imgui_widgets.cpp\" />\n";
-    o << "    <ClCompile Include=\"imgui\\imgui_demo.cpp\" />\n";
-    o << "    <ClCompile Include=\"imgui\\backends\\" << BackendImpl() << "\" />\n";
-    o << "    <ClCompile Include=\"imgui\\backends\\imgui_impl_win32.cpp\" />\n";
+    if (sdk) {
+        // v7: SDK kaynaklari %APPDATA%\imgui_sdk'dan DERLENIR (projeye kopya yok)
+        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\imgui.cpp\" />\n";
+        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\imgui_draw.cpp\" />\n";
+        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\imgui_tables.cpp\" />\n";
+        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\imgui_widgets.cpp\" />\n";
+        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\backends\\" << BackendImpl() << "\" />\n";
+        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\backends\\imgui_impl_win32.cpp\" />\n";
+    } else {
+        o << "    <ClCompile Include=\"imgui\\imgui.cpp\" />\n";
+        o << "    <ClCompile Include=\"imgui\\imgui_draw.cpp\" />\n";
+        o << "    <ClCompile Include=\"imgui\\imgui_tables.cpp\" />\n";
+        o << "    <ClCompile Include=\"imgui\\imgui_widgets.cpp\" />\n";
+        o << "    <ClCompile Include=\"imgui\\imgui_demo.cpp\" />\n";
+        o << "    <ClCompile Include=\"imgui\\backends\\" << BackendImpl() << "\" />\n";
+        o << "    <ClCompile Include=\"imgui\\backends\\imgui_impl_win32.cpp\" />\n";
+    }
     o << "  </ItemGroup>\n";
     o << "  <ItemGroup>\n";
     auto Hdr = [&](const char* n) { o << "    <ClInclude Include=\"" << n << "\" />\n"; };
     Hdr("Global.h");
     for (auto& f : forms::All()) Hdr((f.name + ".h").c_str());
-    Hdr("imgui\\imgui.h"); Hdr("imgui\\imconfig.h"); Hdr("imgui\\imgui_internal.h");
+    if (!sdk) { Hdr("imgui\\imgui.h"); Hdr("imgui\\imconfig.h"); Hdr("imgui\\imgui_internal.h"); }
     o << "  </ItemGroup>\n";
     o << "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.targets\" />\n</Project>\n";
     return o.str();
 }
 
+// ---------------------------------------------------------------------------
+//  v7: .vcxproj.filters - VS Cozum Gezgini filtre agaci
+//  (Kaynak Dosyalar / Baslik Dosyalar / ImGui SDK - %APPDATA%\imgui_sdk)
+std::string EmitVcxprojFilters(const std::string& pn) {
+    (void)pn;
+    bool sdk = g_settings.useSdk && !SdkRootNow().empty();
+    std::ostringstream o;
+    o << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+    o << "<Project ToolsVersion=\"4.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n";
+    o << "  <ItemGroup>\n    <Filter Include=\"Kaynak Dosyalar\">\n      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>\n    </Filter>\n";
+    o << "    <Filter Include=\"Baslik Dosyalar\">\n      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>\n    </Filter>\n";
+    o << "    <Filter Include=\"ImGui SDK\">\n      <UniqueIdentifier>{8d5a1d4e-6f7b-4c8a-9a2b-3c5d6e7f8a9b}</UniqueIdentifier>\n    </Filter>\n  </ItemGroup>\n";
+    o << "  <ItemGroup>\n";
+    auto CC = [&](const std::string& f, const char* filt) {
+        o << "    <ClCompile Include=\"" << f << "\">\n      <Filter>" << filt << "</Filter>\n    </ClCompile>\n";
+    };
+    CC("main.cpp", "Kaynak Dosyalar");
+    for (auto& f : forms::All()) CC(f.name + ".cpp", "Kaynak Dosyalar");
+    if (sdk) {
+        CC("$(ImGuiSdkRoot)\\src\\imgui.cpp", "ImGui SDK");
+        CC("$(ImGuiSdkRoot)\\src\\imgui_draw.cpp", "ImGui SDK");
+        CC("$(ImGuiSdkRoot)\\src\\imgui_tables.cpp", "ImGui SDK");
+        CC("$(ImGuiSdkRoot)\\src\\imgui_widgets.cpp", "ImGui SDK");
+        CC("$(ImGuiSdkRoot)\\src\\backends\\" + BackendImpl(), "ImGui SDK");
+        CC("$(ImGuiSdkRoot)\\src\\backends\\imgui_impl_win32.cpp", "ImGui SDK");
+    } else {
+        CC("imgui\\imgui.cpp", "ImGui SDK");
+        CC("imgui\\imgui_draw.cpp", "ImGui SDK");
+        CC("imgui\\imgui_tables.cpp", "ImGui SDK");
+        CC("imgui\\imgui_widgets.cpp", "ImGui SDK");
+        CC("imgui\\imgui_demo.cpp", "ImGui SDK");
+        CC("imgui\\backends\\" + BackendImpl(), "ImGui SDK");
+        CC("imgui\\backends\\imgui_impl_win32.cpp", "ImGui SDK");
+    }
+    o << "  </ItemGroup>\n";
+    o << "  <ItemGroup>\n";
+    auto HH = [&](const std::string& f) {
+        o << "    <ClInclude Include=\"" << f << "\">\n      <Filter>Baslik Dosyalar</Filter>\n    </ClInclude>\n";
+    };
+    HH("Global.h");
+    for (auto& f : forms::All()) HH(f.name + ".h");
+    o << "  </ItemGroup>\n";
+    o << "</Project>\n";
+    return o.str();
+}
+
 std::string EmitMingwScript(const std::string& pn) {
+    bool sdk = g_settings.useSdk && !SdkRootNow().empty();
     const char* backendFlag = "-ld3d11 -ldxgi -ld3dcompiler";
-    const char* implFile = "imgui_impl_dx11.cpp";
+    std::string implFile = "imgui_impl_dx11.cpp";
     switch ((EditorBackend)g_settings.backend) {
     case EditorBackend::DX9: backendFlag = "-ld3d9 -ld3dcompiler"; implFile = "imgui_impl_dx9.cpp"; break;
     case EditorBackend::DX10: backendFlag = "-ld3d10 -ld3dcompiler -ldxgi"; implFile = "imgui_impl_dx10.cpp"; break;
@@ -1716,7 +1818,8 @@ std::string EmitMingwScript(const std::string& pn) {
     case EditorBackend::OPENGL3: backendFlag = "-lopengl32"; implFile = "imgui_impl_opengl3.cpp"; break;
     }
     std::ostringstream o;
-    o << "#!/bin/bash\n# IMGUI_GOD_SSSTIER üretimi — MinGW/GCC/clang bağımsız derleme (x64)\n";
+    o << "#!/bin/bash\n# IMGUI_GOD_SSSTIER uretimi - MinGW/GCC/clang bagimsiz derleme (x64)\n";
+    if (sdk) o << "# v7: ImGui SDK %APPDATA%\\imgui_sdk'dan derlenir (projeye kopya yok)\n";
     o << "set -e\ncd \"$(dirname \"$0\")\"\nmkdir -p Bin\n";
     o << "CXX=${CXX:-}\n";
     o << "if [ -z \"$CXX\" ]; then\n";
@@ -1724,14 +1827,28 @@ std::string EmitMingwScript(const std::string& pn) {
     o << "    command -v \"$c\" >/dev/null 2>&1 && CXX=\"$c\" && break\n";
     o << "  done\n";
     o << "fi\n";
-    o << "[ -n \"$CXX\" ] || { echo 'MinGW derleyicisi bulunamadı (x86_64-w64-mingw32-g++)'; exit 1; }\n";
-    o << "SRCS=\"main.cpp";
-    for (auto& f : forms::All()) o << " " << f.name << ".cpp";
-    o << " imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp imgui/imgui_widgets.cpp";
-    o << " imgui/backends/" << implFile << " imgui/backends/imgui_impl_win32.cpp\"\n";
-    o << "\"$CXX\" -O2 -std=c++17 -municode -mwindows -static -o Bin/" << pn << ".exe $SRCS "
-      << " -I. -Iimgui -Iimgui/backends " << backendFlag
-      << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
+    o << "[ -n \"$CXX\" ] || { echo 'MinGW derleyicisi bulunamadi (x86_64-w64-mingw32-g++)'; exit 1; }\n";
+    if (sdk) {
+        // SDK yolu: $IMGOD_SDK ya da APPDATA (MSYS/Git-Bash'te C:\...\ → C:/.../)
+        o << "SDK=\"${IMGOD_SDK:-}\"\n";
+        o << "[ -n \"$SDK\" ] || SDK=\"${APPDATA//\\\\//}/imgui_sdk\"\n";
+        o << "[ -f \"$SDK/src/imgui.cpp\" ] || { echo \"ImGui SDK yok: $SDK (imgui_sdk.zip'i %APPDATA%'ya cikartin)\"; exit 1; }\n";
+        o << "SRCS=\"main.cpp";
+        for (auto& f : forms::All()) o << " " << f.name << ".cpp";
+        o << " $SDK/src/imgui.cpp $SDK/src/imgui_draw.cpp $SDK/src/imgui_tables.cpp $SDK/src/imgui_widgets.cpp";
+        o << " $SDK/src/backends/" << implFile << " $SDK/src/backends/imgui_impl_win32.cpp\"\n";
+        o << "\"$CXX\" -O2 -std=c++17 -municode -mwindows -static -o Bin/" << pn << ".exe $SRCS "
+          << " -I. -I\"$SDK/include\" -I\"$SDK/include/backends\" " << backendFlag
+          << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
+    } else {
+        o << "SRCS=\"main.cpp";
+        for (auto& f : forms::All()) o << " " << f.name << ".cpp";
+        o << " imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp imgui/imgui_widgets.cpp";
+        o << " imgui/backends/" << implFile << " imgui/backends/imgui_impl_win32.cpp\"\n";
+        o << "\"$CXX\" -O2 -std=c++17 -municode -mwindows -static -o Bin/" << pn << ".exe $SRCS "
+          << " -I. -Iimgui -Iimgui/backends " << backendFlag
+          << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
+    }
     o << "echo OK: Bin/" << pn << ".exe\n";
     return o.str();
 }
@@ -1803,8 +1920,12 @@ bool EmitProject(const std::string& folder) {
     std::string binDir = JoinPathA(projDir, "Bin");
     if (!MkDirsA(projDir) || !MkDirsA(binDir)) return false;
 
-    // ImGui SDK kopyası
-    if (!CopyImGuiSdk(projDir)) return false;
+    // ImGui SDK kopyası — v7 SDK modunda GEREK YOK (include/lib %APPDATA%\imgui_sdk'den)
+    if (!g_settings.useSdk || SdkRootNow().empty()) {
+        if (!CopyImGuiSdk(projDir)) return false;
+    }
+    // v7: tasarımı da projeye göm — "Projelerim"den geri açılabilsin
+    forms::SaveFolderProject(projDir);
     // fonts/ kopyala (DejaVu — Türkçe karakter desteği; editör exe yanı/üstlerinden)
     {
         const char* cand[] = { "fonts/DejaVuSans.ttf", "fonts\\DejaVuSans.ttf" };
@@ -1821,7 +1942,8 @@ bool EmitProject(const std::string& folder) {
         for (auto& r : roots) {
             std::string f = JoinPathA(r, "fonts/DejaVuSans.ttf");
             std::string data;
-            if (ReadFileTextA(f, data)) { srcFont = r; break; }
+            // v7: köke çökmüş roots[""] geçerli — "." olarak yorumla (cwd)
+            if (ReadFileTextA(f, data)) { srcFont = r.empty() ? "." : r; break; }
         }
         if (!srcFont.empty()) {
             std::string dstFonts = JoinPathA(projDir, "fonts");
@@ -1838,8 +1960,15 @@ bool EmitProject(const std::string& folder) {
 
     // Global.h
     if (!WriteFileTextA(JoinPathA(projDir, "Global.h"), EmitGlobalH())) return false;
-    // main.cpp
-    if (!WriteFileTextA(JoinPathA(projDir, "main.cpp"), EmitMainCpp())) return false;
+    // main.cpp (v7 SDK modu: imgui/backends/... → doğrudan backend başlığı)
+    {
+        std::string mc = EmitMainCpp();
+        if (g_settings.useSdk && !SdkRootNow().empty()) {
+            for (size_t p2 = 0; (p2 = mc.find("imgui/backends/imgui_impl_", p2)) != std::string::npos; )
+                mc.replace(p2, strlen("imgui/backends/"), "");
+        }
+        if (!WriteFileTextA(JoinPathA(projDir, "main.cpp"), mc)) return false;
+    }
     // formlar
     for (auto& f : forms::All()) {
         if (!WriteFileTextA(JoinPathA(projDir, f.name + ".cpp"), EmitFormCpp(f.name, f.model))) return false;
@@ -1864,10 +1993,11 @@ bool EmitProject(const std::string& folder) {
             "    // ikincil formları açmak için: " + LowerFirst(forms::At(1)->name) + ".Show();");
         WriteFileTextA(JoinPathA(projDir, "main.cpp"), mainTxt);
     }
-    // .sln + .vcxproj
+    // .sln + .vcxproj + .filters (v7)
     if (g_settings.genVS2019) {
         if (!WriteFileTextA(JoinPathA(folder, pn + ".sln"), EmitSln(pn))) return false;
         if (!WriteFileTextA(JoinPathA(projDir, pn + ".vcxproj"), EmitVcxproj(pn))) return false;
+        WriteFileTextA(JoinPathA(projDir, pn + ".vcxproj.filters"), EmitVcxprojFilters(pn));
     }
     // mingw betiği
     if (g_settings.genMinGW) {
@@ -1876,8 +2006,17 @@ bool EmitProject(const std::string& folder) {
     }
     // README
     std::string rd = "# " + pn + " — IMGUI_GOD_SSSTIER üretimi\n\n";
-    rd += "Derleme:\n  * VS2019: " + pn + ".sln aç (v142, x64/Win32, Unicode)\n";
-    rd += "  * MinGW: bash build_mingw.sh\n\n";
+    {
+        std::ostringstream ro;
+        ro << "Derleme:\n  * VS" << g_settings.vsYear << ": " << pn << ".sln aç ("
+           << ToolsetOf(g_settings.vsYear) << ", x64/Win32, Unicode)\n";
+        if (g_settings.useSdk && !SdkRootNow().empty()) {
+            ro << "  * ImGui SDK: %APPDATA%\\imgui_sdk (include + lib + src — projeye kopya yok)\n";
+            ro << "    Ayarlar → VC++ Dizinleri otomatik: $(ImGuiSdkRoot)\\include, $(ImGuiSdkRoot)\\lib\n";
+        }
+        ro << "  * MinGW: bash build_mingw.sh\n\n";
+        rd += ro.str();
+    }
     rd += "Backend: " + std::string(BackendNameA((EditorBackend)g_settings.backend)) +
           " | Tema: " + theme::NameOf(g_settings.themeId) + "\n";
     rd += "Formlar: ";
