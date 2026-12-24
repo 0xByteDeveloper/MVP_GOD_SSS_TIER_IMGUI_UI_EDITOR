@@ -43,6 +43,15 @@ int  StartupIndex();                           // açılış formunun indeksi (v
 bool PanelApp();                               // v7.5: true = "Panel: VAR" (uygulama 'IMOD — Uygulama' konak penceresinde) / false = "Panel: YOK" (form kendi çerçevesiz penceresinde)
 void SetPanelApp(bool on);                     // Forms.info'da kalıcı (PanelVar anahtarı)
 
+// v7.7 — "Proje: EXE / DLL" üretim hedefi (araç çubuğu düğmesi)
+//   EXE (varsayılan) : normal wWinMain uygulaması
+//   DLL              : enjeksiyon modu — DllMain + kendi iş parçacığında HER
+//                      FORM kendi çerçevesiz penceresiyle (Panel:YOK gibi);
+//                      konağın penceresinden BAĞIMSIZ, dışına sürüklenebilir.
+//                      INSERT tuşu menüyü açar/kapar; imod_start/imod_stop dışa açılır.
+bool ProjectDll();                             // true = DLL üretimi
+void SetProjectDll(bool on);                   // Forms.info'da kalıcı (ProjectDll anahtarı)
+
 // proje kaydet/yükle
 bool SaveProjectAs(const std::string& path);       // .imgod tek dosya (ProjectDir'e bağlar)
 bool SaveProjectTo(const std::string& path);       // v7.2: saf yazım — ProjectDir/.dirty DOKUNMAZ (oturum kaydı)

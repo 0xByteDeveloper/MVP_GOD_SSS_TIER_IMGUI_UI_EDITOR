@@ -297,8 +297,10 @@ static void DrawProjectsTable(EditorState* es) {
             ImGui::TableNextColumn();
             // eylem düğmeleri — Faz 2.30 ruhu: TEK TIK → anında işlem
             if (ImGui::SmallButton((std::string("VS'de Ac##p") + std::to_string(i)).c_str())) {
-                std::string err;
-                if (projmgr::OpenInVS(e, &err)) s_status = "VS acildi: " + e.sln;
+                std::string err, note;
+                if (projmgr::OpenInVS(e, &err, &note))
+                    s_status = note.empty() ? ("VS acildi: " + e.sln)
+                                            : ("VS " + note + ": " + e.sln);   // v7.7: zaten açıksa YENİ örnek açılmaz
                 else { s_np.msg = "VS acilamadi: " + err; s_np.msgOk = 0; }
             }
             ImGui::SameLine();
@@ -423,7 +425,7 @@ static void DrawWelcome(EditorState* es, ImGuiIO& io) {
     ImGui::Begin("IMGUI GOD SSS TIER — Baslangic", nullptr,
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(90, 220, 120, 255));
-    ImGui::TextUnformatted("IMGUI GOD SSS TIER v7.2 — UI Editoru + VS2019 Proje Olusturucu");
+    ImGui::TextUnformatted("IMGUI GOD SSS TIER v7.7 — UI Editoru + VS2019 Proje Olusturucu (EXE/DLL)");
     ImGui::PopStyleColor();
     ImGui::TextUnformatted("Isim gir (isterse VS sec) → tam VS2019 C++ cozumu uretilir; ImGui SDK %APPDATA%\\imgui_sdk'den baglanir.");
     ImGui::Separator();
@@ -684,6 +686,10 @@ static void DrawGenDialog() {
     const char* bes[] = { "DirectX 11 (varsay\304\261lan)", "DirectX 9", "DirectX 10", "DirectX 12", "OpenGL 3" };
     ImGui::SetNextItemWidth(300);
     ImGui::Combo("##backend", &codegen::g_settings.backend, bes, IM_ARRAYSIZE(bes));
+    // v7.7: hedef türü bilgisi (ara\303\247 \303\247ubu\304\237undaki "Proje: EXE/DLL" d\303\274\304\236mesi)
+    ImGui::TextWrapped(forms::ProjectDll()
+        ? "\303\234retim hedefi: DLL (enjeksiyon) \342\200\224 dllmain.cpp \303\274retilir; formlar kona\304\237\304\261n penceresinden ba\304\237\304\261ms\304\261z a\303\247\304\261l\304\261r, INSERT ile a\303\247/kapa (her zaman DX11)"
+        : "\303\234retim hedefi: EXE (normal uygulama) \342\200\224 main.cpp (wWinMain) \303\274retilir");
     ImGui::TextUnformatted("Tema (derlenecek uygulama ba\305\237lang\304\261\303\247 temas\304\261):");
     {
         const char* ths[6];
@@ -1159,6 +1165,11 @@ static void SelftestStep() {
             codegen::EmitProject(p); }
         else if (cmd == "theme") { int t; iss >> t; theme::Apply(t); }
         else if (cmd == "genbackend") { int b; iss >> b; codegen::g_settings.backend = b; }
+        // v7.7 — araç çubuğu düğmelerinin test kancaları (Panel: VAR/YOK, Proje: EXE/DLL)
+        else if (cmd == "panel") { int v; iss >> v; forms::SetPanelApp(v != 0);
+            s_status = forms::PanelApp() ? "PANEL: VAR" : "PANEL: YOK"; }
+        else if (cmd == "projectdll") { int v; iss >> v; forms::SetProjectDll(v != 0);
+            s_status = forms::ProjectDll() ? "PROJE: DLL" : "PROJE: EXE"; }
         // ---- v7: proje yöneticisi akış testleri ----
         else if (cmd == "projcreate") {
             // projcreate <ad> [vsYili] [backend] — klasör: <cwd>/V7Projeler
@@ -1804,12 +1815,14 @@ void Draw(EditorState* es, ImGuiIO& io) {
         //         (tasarım boyutunda); başlık çubuğundan ekranda istediğin gibi
         //         sürüklenir (WS_POPUP + WM_NCHITTEST + X düğmesi)
         {
+            bool dllMode = forms::ProjectDll();   // v7.7: DLL modunda panel yoktur (her form bağımsız pencere)
             bool panelOn = forms::PanelApp();     // v7.5: VAR = konak pencere (YOK = özel mod, vurgulu)
             if (!panelOn) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.34f, 0.26f, 0.12f, 0.95f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.36f, 0.16f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.48f, 0.22f, 1.0f));
             }
+            if (dllMode) ImGui::BeginDisabled(true);   // v7.7: DLL → panel VAR/YOK anlamsız
             if (ImGui::Button(panelOn ? "Panel: VAR" : "Panel: YOK")) {
                 forms::SetPanelApp(!panelOn);
                 g_modelDirty = true;      // otomatik senkron main.cpp + Render'lar\304\261 yenilesin
@@ -1817,9 +1830,35 @@ void Draw(EditorState* es, ImGuiIO& io) {
                     ? "Panel: VAR \342\200\224 formlar 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen pencereler (klasik mod)"
                     : "Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde: ShowForm YEN\304\260 pencere a\303\247ar, k\303\274\303\247\303\274k X formu TAM kapat\304\261r";
             }
+            if (dllMode) ImGui::EndDisabled();
             if (!panelOn) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod)\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde:\n  \342\200\242 ShowForm(\"Form2\") \342\206\222 Form2 YEN\304\260 pencere olarak a\303\247\304\261l\304\261r (Form1 a\303\247\304\261k kal\304\261r, boyutlar kar\304\261\305\237maz)\n  \342\200\242 Ba\305\237l\304\261k \303\247ubu\304\237undan serbest s\303\274r\303\274klenir, kenarlardan boyutlan\304\261r\n  \342\200\242 K\303\274\303\247\303\274k X d\303\274\304\237mesi formu TAM kapat\304\261r (CloseForm); t\303\274m\303\274 kapan\304\261nca uygulama biter\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
+                ImGui::SetTooltip("VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod)\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde:\n  \342\200\242 ShowForm(\"Form2\") \342\206\222 Form2 YEN\304\260 pencere olarak a\303\247\304\261l\304\261r (Form1 a\303\247\304\261k kal\304\261r, boyutlar kar\304\261\305\237maz)\n  \342\200\242 Ba\305\237l\304\261k \303\247ubu\304\237undan serbest s\303\274r\303\274klenir, kenarlardan boyutlan\304\261r\n  \342\200\242 K\303\274\303\247\303\274k X d\303\274\304\237mesi formu TAM kapat\304\261r (CloseForm); t\303\274m\303\274 kapan\304\261nca uygulama biter\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r\n(v7.7: Proje: DLL modunda bu d\303\274\304\237me etkisizdir \342\200\224 DLL'de panel yoktur)");
+        }
+        ImGui::SameLine();
+        // v7.7 \342\200\224 "Proje: EXE / DLL" \303\274retim hedefi (tek t\304\261kla DLL):
+        //   EXE (varsay\304\261lan) : normal uygulama (wWinMain)
+        //   DLL              : ENJEKS\304\260YON modu \342\200\224 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261; HER FORM
+        //                       kendi \303\247er\303\247evesiz penceresiyle (Panel:YOK davran\304\261\305\237\304\261),
+        //                       kona\304\237\304\261n penceresinden BA\304\236IMSIZ (d\304\261\305\237\304\261na da s\303\274r\303\274klenebilir).
+        //                       INSERT = men\303\274y\303\274 a\303\247/kapa; i\305\237lem ASLA kapat\304\261lmaz.
+        {
+            bool dll = forms::ProjectDll();
+            if (dll) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.34f, 0.18f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.48f, 0.26f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.28f, 0.62f, 0.34f, 1.0f));
+            }
+            if (ImGui::Button(dll ? "Proje: DLL" : "Proje: EXE")) {
+                forms::SetProjectDll(!dll);
+                g_modelDirty = true;      // otomatik senkron ana dosyay\304\261 (dllmain.cpp/main.cpp) yenilesin
+                s_status = forms::ProjectDll()
+                    ? "Proje: DLL \342\200\224 ENJEKS\304\260YON modu: DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261; her form kendi \303\247er\303\247evesiz penceresiyle a\303\247\304\261l\304\261r, INSERT ile a\303\247/kapa; i\305\237lem ASLA kapat\304\261lmaz"
+                    : "Proje: EXE \342\200\224 normal uygulama (wWinMain)";
+            }
+            if (dll) ImGui::PopStyleColor(3);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("EXE = normal uygulama (wWinMain)\nDLL = ENJEKS\304\260YON modu:\n  \342\200\242 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261 \342\200\224 LoadLibrary/inject an\304\261nda men\303\274 a\303\247\304\261l\304\261r\n  \342\200\242 HER FORM kendi \303\247er\303\247evesiz penceresiyle (Panel:YOK davran\304\261\305\237\304\261) \342\200\224 kona\304\237\304\261n penceresinden\n    BA\304\236IMSIZ, d\304\261\305\237\304\261na da s\303\274r\303\274klenebilir\n  \342\200\242 INSERT tu\305\237u: men\303\274y\303\274 gizle/geri a\303\247 (t\303\274m\303\274 kapal\304\261yken thread bekler \342\200\224 i\305\237lem kapanmaz)\n  \342\200\242 Elle kontrol: imod_start() / imod_stop() / imod_toggle() (GetProcAddress)\n  \342\200\242 DLL \303\274retimi hep DirectX 11 kullan\304\261r (kendi cihaz\304\261 \342\200\224 kona\304\237\304\261n motoru \303\266nemsiz)\n  \342\200\242 fonts/ klas\303\266r\303\274n\303\274 DLL'in yan\304\261na kopyalay\304\261n\nDLL modunda Panel: VAR/YOK etkisizdir (her zaman ba\304\237\304\261ms\304\261z pencereler)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
         }
         ToolbarSep();
         ImGui::Text("%s | %s | motor: %s | \303\274retim: %s",

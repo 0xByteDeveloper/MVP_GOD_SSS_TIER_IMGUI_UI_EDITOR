@@ -341,6 +341,23 @@ std::string FindDevenvByYear(int year) {
     return "";
 }
 
+// v7.7 — başlıktaki çözüm adı aranan .sln ile aynı mı?
+// ("DenemImgui" == "DenemImgui"; "DenemImgui (Running)" de eşleşir — VS
+// hata ayıklama sırasında başlığa "(Running)" eki düşer; büyük/küçük harf
+// duyarsız; yalnız önek+parantez-eki kabul edilir → "DenemImgui2" EŞLEŞMEZ)
+bool SlnTitleEq(const std::string& a, const std::string& b) {   // v7.7 (test edilebilir — vsint.h)
+    auto lo = [](std::string s) {
+        for (auto& c : s) c = (char)tolower((unsigned char)c);
+        return s;
+    };
+    std::string la = lo(a), lb = lo(b);
+    if (la == lb) return true;
+    const std::string& lng = la.size() > lb.size() ? la : lb;
+    const std::string& sht = la.size() > lb.size() ? lb : la;
+    return lng.size() > sht.size() + 2 && lng.compare(0, sht.size(), sht) == 0 &&
+           lng[sht.size()] == ' ' && lng[sht.size() + 1] == '(' && lng.back() == ')';
+}
+
 bool LaunchSolutionInVS(const std::string& slnPath, int yearWanted,
                         std::string* vsUsed, std::string* err) {
     if (vsUsed) vsUsed->clear();
@@ -350,6 +367,31 @@ bool LaunchSolutionInVS(const std::string& slnPath, int yearWanted,
         return false;
     }
 #ifdef _WIN32
+    // v7.7 KULLANICI İSTEĞİ: "son projeyi aç — proje ZATEN açıksa tekrar sln
+    // açmasa". Çalışan devenv'lerin pencere başlıklarında çözüm adı ara;
+    // bulursan YENİ örnek başlatma — o pencereyi öne getir.
+    {
+        std::string base = BaseNameA(slnPath);              // "DenemImgui.sln"
+        size_t dot = base.rfind('.');
+        if (dot != std::string::npos && dot > 0) base = base.substr(0, dot);
+        for (auto& v : Enumerate()) {
+            if (!SlnTitleEq(v.solutionName, base)) continue;
+            // çözüm AÇIK → devenv penceresini öne getir (pid → HWND)
+            struct FG { DWORD pid; HWND hwnd; } fg{ v.pid, nullptr };
+            EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+                FG* fg = (FG*)lp;
+                DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+                if (pid == fg->pid && IsWindowVisible(h)) { fg->hwnd = h; return FALSE; }
+                return TRUE;
+            }, (LPARAM)&fg);
+            if (fg.hwnd) {
+                if (IsIconic(fg.hwnd)) ShowWindow(fg.hwnd, SW_RESTORE);
+                SetForegroundWindow(fg.hwnd);
+            }
+            if (vsUsed) *vsUsed = "zaten acik — oncelik verildi (yeni ornek ACILMADI)";
+            return true;
+        }
+    }
     std::string devenv = yearWanted > 0 ? FindDevenvByYear(yearWanted) : "";
     if (devenv.empty() && yearWanted != 2019) devenv = FindDevenvByYear(2019);   // yedek: VS2019
     if (!devenv.empty()) {

@@ -18,6 +18,7 @@ static std::string g_projectDir;
 //  "PanelApp" anahtarı yüklenirken terslenir → proje modu değişmez)
 static std::string g_startupForm;          // "" = listedeki ilk form
 static bool g_panelApp = true;             // varsayılan: Panel: VAR (konak pencere)
+static bool g_projectDll = false;          // v7.7: varsayılan Proje: EXE (DLL = enjeksiyon modu)
 
 std::string StartupForm() { return g_startupForm; }
 void SetStartupForm(const std::string& name) {
@@ -33,6 +34,8 @@ int StartupIndex() {
 }
 bool PanelApp() { return g_panelApp; }
 void SetPanelApp(bool on) { g_panelApp = on; }
+bool ProjectDll() { return g_projectDll; }                    // v7.7
+void SetProjectDll(bool on) { g_projectDll = on; }
 
 // v7.5: panel modunu oku — yeni anahtar "PanelVar" (1 = Panel: VAR / konak).
 // Eski v7.4 dosyalarındaki "PanelApp" anlamı TERSDİ (1 = form kendi penceresinde)
@@ -91,6 +94,7 @@ void Init() {
     g_projectDir = "";
     g_startupForm = "";                     // v7.4: yeni proje → ilk form açılır
     g_panelApp = true;                      // v7.5: yeni proje → Panel: VAR (konak pencere)
+    g_projectDll = false;                   // v7.7: yeni proje → Proje: EXE
     SyncModelFromActive();
 }
 size_t Count() { return g_forms.size(); }
@@ -197,6 +201,7 @@ bool SaveProjectTo(const std::string& path) {
     // v7.4: açılış formu + panel modu da tek dosyada taşınır
     SetS(root, "Startup", g_startupForm.empty() ? (g_forms.empty() ? "" : g_forms[0].name) : g_startupForm);
     root.Set("PanelVar", g_panelApp ? 1.0 : 0.0);   // v7.5: VAR=1 (konak)
+    root.Set("ProjectDll", g_projectDll ? 1.0 : 0.0);   // v7.7: 1 = DLL üretimi
     bool ok = WriteFileTextA(path, json::Stringify(root, true) + "\n");
     if (ok) g_modelDirty = false;   // kaydedildi → temiz (ProjectDir DOKUNULMAZ)
     return ok;
@@ -243,6 +248,7 @@ bool LoadProject(const std::string& path) {
     // v7.4: açılış formu + panel modu (eski dosyada yoksa varsayılan)
     g_startupForm = WideStrToUtf8(root.Get(L"Startup").AsStr(L""));
     g_panelApp = ReadPanelMode(root);   // v7.5: PanelVar + eski PanelApp göçü
+    g_projectDll = root.Get(L"ProjectDll").AsNum(0) != 0;   // v7.7 (eski dosyada yok → EXE)
     SyncModelFromActive();
     SetProjectDir(DirOfA(path));
     g_modelDirty = false;
@@ -264,6 +270,7 @@ bool SaveFolderProject(const std::string& dir) {
     // v7.4: açılış formu + "Panel: VAR/YOK" üretim modu — Forms.info'da kalıcı
     SetS(root, "Startup", g_startupForm.empty() ? (g_forms.empty() ? "" : g_forms[0].name) : g_startupForm);
     root.Set("PanelVar", g_panelApp ? 1.0 : 0.0);   // v7.5: VAR=1 (konak)
+    root.Set("ProjectDll", g_projectDll ? 1.0 : 0.0);   // v7.7: 1 = DLL üretimi
     // proje genelinde aktif renderer/backend tercihini de sakla
     if (!WriteFileTextA(infoPath, json::Stringify(root, true) + "\n")) return false;
     for (auto& f : g_forms) {
@@ -301,6 +308,7 @@ bool LoadFolderProject(const std::string& infoPath) {
     // v7.4: açılış formu + panel modu (eski klasörlerde yok → varsayılan)
     g_startupForm = WideStrToUtf8(root.Get(L"Startup").AsStr(L""));
     g_panelApp = ReadPanelMode(root);   // v7.5: PanelVar + eski PanelApp göçü
+    g_projectDll = root.Get(L"ProjectDll").AsNum(0) != 0;   // v7.7 (eski klasörde yok → EXE)
     if (!g_startupForm.empty() && StartupIndex() == 0) {
         bool found = false;
         for (auto& f : g_forms) if (f.name == g_startupForm) { found = true; break; }

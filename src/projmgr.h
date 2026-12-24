@@ -56,7 +56,7 @@ void Remove(size_t idx);                          // geçmişten sil (diskten S�
 void RemoveMissing();                             // diskte kalmamışları temizle
 
 // --- eylemler ---
-bool OpenInVS(ProjectEntry& e, std::string* err = nullptr);   // VS başlat + lastOpened güncelle
+bool OpenInVS(ProjectEntry& e, std::string* err = nullptr, std::string* note = nullptr);   // VS başlat + lastOpened güncelle (note: "zaten açık" bilgisi)
 bool OpenFolder(const ProjectEntry& e);                       // explorer'da klasör
 // v7.2: tasarımı yükle. Forms.info VARSA geri yüklenir; YOKSA boş Form1 ile
 // açılır ve proje AKTİF yapılır (senkron bir sonraki değişiklikte Forms.info'yu

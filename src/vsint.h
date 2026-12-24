@@ -64,6 +64,12 @@ std::vector<VSInstall> FindInstalledVS();
 // Yılına göre devenv bul (2019 → VS2019). Bulunamazsa boş döner.
 std::string FindDevenvByYear(int year);
 
+// v7.7 — VS pencere başlığındaki çözüm adı aranan .sln ile aynı mı?
+// ("DenemImgui" == "DenemImgui"; "DenemImgui (Running)" de eşleşir; büyük/küçük
+// harf duyarsız; "DenemImgui2" EŞLEŞMEZ — LaunchSolutionInVS bu sayede aynı
+// çözümün İKİNCİ örneğini açmaz, açık pencereyi öne getirir)
+bool SlnTitleEq(const std::string& titleSolution, const std::string& slnBase);
+
 // devenv ile çözümü aç. devenvPath boşsa yılına göre ara, o da yoksa
 // .sln varsayılan ilişkilendirmesiyle dener. vsLaunchErr hata detayı taşır.
 bool LaunchSolutionInVS(const std::string& slnPath, int yearWanted,

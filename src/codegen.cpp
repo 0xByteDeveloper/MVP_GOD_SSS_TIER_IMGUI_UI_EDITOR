@@ -1345,9 +1345,15 @@ struct App {
 extern App* g_app;
 
 // —— fontlar: fonts/DejaVuSans.ttf (exe yanı/üstleri) — Türkçe destek ------
+// v7.7: DLL üretiminde dllmain.cpp bu makroyu KENDİ modülüne bağlar — fontlar
+// DLL'İN yanında aranır (enjekte edilen işlemin klasörü DEĞİL). EXE üretiminde
+// makro tanımsız kalır → nullptr = exe'nin kendisi (önceki davranış).
+#ifndef IMOD_MODULE
+#define IMOD_MODULE nullptr
+#endif
 inline std::string ProbeFontA(const char* rel) {
     char exeDir[MAX_PATH];
-    GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
+    GetModuleFileNameA(IMOD_MODULE, exeDir, MAX_PATH);
     char* slash = strrchr(exeDir, '\\');
     if (slash) *slash = 0;
     const char* affixes[] = { "", "\\..", "\\..\\..", "\\..\\..\\.." };
@@ -1607,6 +1613,7 @@ struct FormHost {
     ImGuiContext* ctx = nullptr;             // bu formun ImGui bağlamı
     UINT rw = 0, rh = 0;                     // bekleyen yeniden boyutlandırma
     int titleBarH = 29;                      // WM_NCHITTEST sürükleme şeridi
+    bool dying = false;   // v7.7: pencere kapanıyor — WndProc ImGui'e dokunmaz
 };
 static void HostCreateRTV(FormHost& h) {
     ID3D11Texture2D* back = nullptr;
@@ -1724,9 +1731,13 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
     // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
     FormHost* hh = HostByHwnd(hWnd);
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencere kapanırken (dying) ImGui
+    // işleyicisine ASLA girme — bağlam yok edildikten sonra gelen mesajlar
+    // SERBEST belleği okur (imgui_impl_win32.cpp:641 okuma ihlali bd=0x..F7).
     ImGuiContext* _prevCtx = nullptr;
-    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
-    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    bool _skip = (hh && hh->dying);
+    if (!_skip && hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = !_skip && ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
     if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
     if (_handled) return true;
     switch (msg) {
@@ -1866,16 +1877,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         g_swap->Present(1, 0);
     }
-    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencereyi ÖNCE yok et, ImGui bağlamını
+    // SONRA kapat. (v7.6'da sıra tersti: DestroyContext'ten SONRA DestroyWindow
+    // mesaj gönderiyor → serbest bağlam okunuyordu → okuma erişimi ihlali.)
     if (g_ownWin) {
+        for (auto* hh : g_hosts) hh->dying = true;          // WndProc: ImGui'e dokunma
         for (auto* hh : g_hosts) {
-            ImGui::SetCurrentContext(hh->ctx);
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }   // 1) PENCERE
+            HostCleanupRTV(*hh);
+            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
+            ImGui::SetCurrentContext(hh->ctx);                                // 2) IMGUI BAĞLAMI
             ImGui_ImplDX11_Shutdown();
             ImGui_ImplWin32_Shutdown();
             ImGui::DestroyContext(hh->ctx);
-            HostCleanupRTV(*hh);
-            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
-            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
             delete hh;
         }
         g_hosts.clear();
@@ -1948,6 +1962,7 @@ struct FormHost {
     ImGuiContext* ctx = nullptr;
     UINT rw = 0, rh = 0;
     int titleBarH = 29;
+    bool dying = false;   // v7.7: pencere kapanıyor — WndProc ImGui'e dokunmaz
 };
 
 static std::vector<FormHost*> g_hosts;
@@ -2053,9 +2068,13 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
     // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
     FormHost* hh = HostByHwnd(hWnd);
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencere kapanırken (dying) ImGui
+    // işleyicisine ASLA girme — bağlam yok edildikten sonra gelen mesajlar
+    // SERBEST belleği okur (imgui_impl_win32.cpp:641 okuma ihlali bd=0x..F7).
     ImGuiContext* _prevCtx = nullptr;
-    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
-    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    bool _skip = (hh && hh->dying);
+    if (!_skip && hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = !_skip && ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
     if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
     if (_handled) return true;
     switch (msg) {
@@ -2183,15 +2202,17 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
         g_dev->Present(nullptr, nullptr, nullptr, nullptr);
     }
-    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencereyi ÖNCE yok et, ImGui bağlamını
+    // SONRA kapat (v7.6 ters sıra → imgui_impl_win32.cpp:641 okuma ihlali).
     if (g_ownWin) {
+        for (auto* hh : g_hosts) hh->dying = true;          // WndProc: ImGui'e dokunma
         for (auto* hh : g_hosts) {
-            ImGui::SetCurrentContext(hh->ctx);
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }   // 1) PENCERE
+            if (hh->dev) { hh->dev->Release(); hh->dev = nullptr; }
+            ImGui::SetCurrentContext(hh->ctx);                                // 2) IMGUI BAĞLAMI
             ImGui_ImplDX9_Shutdown();
             ImGui_ImplWin32_Shutdown();
             ImGui::DestroyContext(hh->ctx);
-            if (hh->dev) { hh->dev->Release(); hh->dev = nullptr; }
-            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
             delete hh;
         }
         g_hosts.clear();
@@ -2271,6 +2292,7 @@ struct FormHost {
     ImGuiContext* ctx = nullptr;             // bu formun ImGui bağlamı
     UINT rw = 0, rh = 0;                     // bekleyen yeniden boyutlandırma
     int titleBarH = 29;                      // WM_NCHITTEST sürükleme şeridi
+    bool dying = false;   // v7.7: pencere kapanıyor — WndProc ImGui'e dokunmaz
 };
 static void HostCreateRTV(FormHost& h) {
     ID3D10Texture2D* back = nullptr;
@@ -2388,9 +2410,13 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
     // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
     FormHost* hh = HostByHwnd(hWnd);
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencere kapanırken (dying) ImGui
+    // işleyicisine ASLA girme — bağlam yok edildikten sonra gelen mesajlar
+    // SERBEST belleği okur (imgui_impl_win32.cpp:641 okuma ihlali bd=0x..F7).
     ImGuiContext* _prevCtx = nullptr;
-    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
-    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    bool _skip = (hh && hh->dying);
+    if (!_skip && hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = !_skip && ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
     if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
     if (_handled) return true;
     switch (msg) {
@@ -2526,16 +2552,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         ImGui_ImplDX10_RenderDrawData(ImGui::GetDrawData());
         g_swap->Present(1, 0);
     }
-    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencereyi ÖNCE yok et, ImGui bağlamını
+    // SONRA kapat (v7.6 ters sıra → imgui_impl_win32.cpp:641 okuma ihlali).
     if (g_ownWin) {
+        for (auto* hh : g_hosts) hh->dying = true;          // WndProc: ImGui'e dokunma
         for (auto* hh : g_hosts) {
-            ImGui::SetCurrentContext(hh->ctx);
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }   // 1) PENCERE
+            HostCleanupRTV(*hh);
+            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
+            ImGui::SetCurrentContext(hh->ctx);                                // 2) IMGUI BAĞLAMI
             ImGui_ImplDX10_Shutdown();
             ImGui_ImplWin32_Shutdown();
             ImGui::DestroyContext(hh->ctx);
-            HostCleanupRTV(*hh);
-            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
-            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
             delete hh;
         }
         g_hosts.clear();
@@ -2603,6 +2631,7 @@ struct FormHost {
     ImGuiContext* ctx = nullptr;
     UINT rw = 0, rh = 0;
     int titleBarH = 29;
+    bool dying = false;   // v7.7: pencere kapanıyor — WndProc ImGui'e dokunmaz
 };
 
 static std::vector<FormHost*> g_hosts;
@@ -2710,9 +2739,13 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
     // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
     FormHost* hh = HostByHwnd(hWnd);
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencere kapanırken (dying) ImGui
+    // işleyicisine ASLA girme — bağlam yok edildikten sonra gelen mesajlar
+    // SERBEST belleği okur (imgui_impl_win32.cpp:641 okuma ihlali bd=0x..F7).
     ImGuiContext* _prevCtx = nullptr;
-    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
-    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    bool _skip = (hh && hh->dying);
+    if (!_skip && hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = !_skip && ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
     if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
     if (_handled) return true;
     switch (msg) {
@@ -2843,17 +2876,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         SwapBuffers(g_hdc);
     }
         wglMakeCurrent(g_hdc, g_hrc);
-    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: GL yüzeyini + pencereyi ÖNCE yok et,
+    // ImGui bağlamını SONRA kapat (v7.6 ters sıra → imgui_impl_win32.cpp:641 AV).
     if (g_ownWin) {
+        for (auto* hh : g_hosts) hh->dying = true;          // WndProc: ImGui'e dokunma
         for (auto* hh : g_hosts) {
-            ImGui::SetCurrentContext(hh->ctx);
-            ImGui_ImplOpenGL3_Shutdown();
-            ImGui_ImplWin32_Shutdown();
-            ImGui::DestroyContext(hh->ctx);
-            wglMakeCurrent(nullptr, nullptr);
+            wglMakeCurrent(nullptr, nullptr);                                 // 1) GL + PENCERE
             if (hh->hrc) { wglDeleteContext(hh->hrc); hh->hrc = nullptr; }
             if (hh->hdc) { ReleaseDC(hh->hwnd, hh->hdc); hh->hdc = nullptr; }
             if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
+            ImGui::SetCurrentContext(hh->ctx);                                // 2) IMGUI BAĞLAMI
+            ImGui_ImplOpenGL3_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext(hh->ctx);
             delete hh;
         }
         g_hosts.clear();
@@ -2871,13 +2906,371 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 )MAINGL3",
 };
 
+// ---------------------------------------------------------------------------
+// v7.7 "Proje: DLL" şablonu — dllmain.cpp (DirectX 11, ENJEKSİYON modu).
+// Backend seçimi NE olursa olsun DLL hep DX11'dir: kendi cihazı + kendi
+// pencereleri olduğu için konağın grafik motorundan bağımsızdır.
+static const char* kMainDll = R"MAINDLL(// dllmain.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 11 — "Proje: DLL" / ENJEKSİYON modu)
+// ============================================================================
+// v7.7 "Proje: DLL": bu DLL bir işleme ENJEKTE edildiğinde (ya da bir program
+// LoadLibrary ile yüklediğinde) formlar açılır:
+//   * HER FORM kendi çerçevesiz penceresiyle masaüstünde ("Panel: YOK"
+//     davranışı) — KONAĞIN penceresinden bağımsız; konağın penceresinin
+//     DIŞINA da sürüklenebilir. Her formun kendi takas zinciri + ImGui
+//     bağlamı → ShowForm("Form2") YENİ pencere açar, boyutlar karışmaz.
+//   * INSERT tuşu: tüm formları gizle / geri aç. Tüm formlar kapalı olsa bile
+//     iş parçacığı BEKLER — enjekte edilen işlem ASLA kapatılmaz
+//     (ExitProcess ÇAĞRILMAZ).
+//   * Dışa açılan işlevler (GetProcAddress ile):
+//       imod_start()  → menüyü (yeniden) başlat
+//       imod_stop()   → menüyü tamamen durdur (pencereler + cihaz temizlenir)
+//       imod_toggle() → INSERT tuşuyla aynı iş
+//   * Fontlar DLL'İN YANINDAKİ fonts/ klasöründe aranır (DLL ile birlikte
+//     taşıyın — konağın çalışma klasörü önemsizdir).
+//   * DLL üretimi hep DirectX 11 kullanır: KENDİ cihazı/pencereleri olduğu
+//     için konağın grafik motoru (D3D9/11/12/OpenGL/...) ÖNEMSİZDİR.
+// ============================================================================
+#include <windows.h>
+static HINSTANCE g_hInstDll = nullptr;          // DllMain doldurur
+#define IMOD_MODULE ((HMODULE)g_hInstDll)       // fontlar DLL'İN klasöründe aranır
+#include "Global.h"
+#include "__STARTFORM__.h"
+#include "imgui/backends/imgui_impl_win32.h"
+#include "imgui/backends/imgui_impl_dx11.h"
+#include <d3d11.h>
+#include <dxgi.h>
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+
+IMOD::App* IMOD::g_app = nullptr;   // Global.h extern tanımı (file scope)
+extern LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+
+// ---- durum (iş parçacığı güvenli bayraklar) --------------------------------
+static volatile LONG g_threadUp = 0;     // render iş parçacığı çalışıyor mu
+static volatile LONG g_quit = 0;         // iş parçacığına çıkış sinyali
+static volatile LONG g_toggleReq = 0;    // imod_toggle() isteği (thread'de uygulanır)
+static volatile LONG g_dllMainDone = 0;  // DllMain bitti mi (loader-kilit güvenli başlangıç)
+
+// ---- paylaşılan D3D11 cihazı (form pencerelerinin takas zincirleri üstünde) --
+static ID3D11Device* g_dev = nullptr;
+static ID3D11DeviceContext* g_ctx = nullptr;
+static bool CreateDevice() {
+    // DLL'de KONAK pencere YOK — yalnız cihaz kurulur; takas zincirleri her
+    // form penceresi için ayrıca kurulur (HostEnsure).
+    D3D_FEATURE_LEVEL fl;
+    const D3D_FEATURE_LEVEL fls[2] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0 };
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, fls, 2,
+                                   D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
+    if (hr != S_OK)   // yazılım çizimi yedeği (ekran kartı yoksa / uzak masaüstü)
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, fls, 2,
+                               D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
+    return hr == S_OK;
+}
+
+// ---- HER FORM KENDİ PENCERESİNDE ("Panel: YOK" mimarisi) --------------------
+static const wchar_t* g_wcName = L"IMODDllForm";
+struct FormHost {
+    IMOD::FormBase* form = nullptr;
+    HWND hwnd = nullptr;
+    DWORD style = 0;
+    IDXGISwapChain* swap = nullptr;          // bu pencerenin takas zinciri
+    ID3D11RenderTargetView* rtv = nullptr;
+    ImGuiContext* ctx = nullptr;             // bu formun ImGui bağlamı
+    UINT rw = 0, rh = 0;                     // bekleyen yeniden boyutlandırma
+    int titleBarH = 29;                      // WM_NCHITTEST sürükleme şeridi
+    bool dying = false;   // v7.7: pencere kapanıyor — WndProc ImGui'e dokunmaz
+};
+static void HostCreateRTV(FormHost& h) {
+    ID3D11Texture2D* back = nullptr;
+    if (h.swap) h.swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    if (back) { g_dev->CreateRenderTargetView(back, nullptr, &h.rtv); back->Release(); }
+}
+static void HostCleanupRTV(FormHost& h) { if (h.rtv) { h.rtv->Release(); h.rtv = nullptr; } }
+static std::vector<FormHost*> g_hosts;
+static FormHost* HostByHwnd(HWND h) { for (auto* p : g_hosts) if (p->hwnd == h) return p; return nullptr; }
+static FormHost* HostByForm(IMOD::FormBase* f) { for (auto* p : g_hosts) if (p->form == f) return p; return nullptr; }
+
+static std::wstring HostUtf8ToWide(const char* s) {
+    std::wstring o; if (!s) return o;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        unsigned cp = c; int extra = 0;
+        if (c >= 0xF0) { cp = c & 0x07; extra = 3; }
+        else if (c >= 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if (c >= 0xC0) { cp = c & 0x1F; extra = 1; }
+        for (int i = 0; i < extra && *s; i++) { cp = (cp << 6) | ((unsigned char)*s++ & 0x3F); }
+        if (cp < 0x10000) o += (wchar_t)cp;
+        else { cp -= 0x10000; o += (wchar_t)(0xD800 + (cp >> 10)); o += (wchar_t)(0xDC00 + (cp & 0x3FF)); }
+    }
+    return o;
+}
+
+// çerçevesiz hit-test: ImGui başlık şeridi = taşıma (HTCAPTION), kenarlar =
+// boyutlandırma, sağ-üst köşe (küçük X düğmesi) = istemci — tıklama ImGui'e gitsin
+static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
+    FormHost* h = HostByHwnd(hWnd);
+    int tbh = h ? h->titleBarH : 29;
+    POINT pt = { (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam) };
+    ScreenToClient(hWnd, &pt);
+    RECT rc; GetClientRect(hWnd, &rc);
+    if (pt.x < rc.left || pt.x >= rc.right || pt.y < rc.top || pt.y >= rc.bottom)
+        return HTNOWHERE;
+    if (pt.x >= rc.right - 36 && pt.x < rc.right - 4 && pt.y >= 3 && pt.y < tbh - 4)
+        return HTCLIENT;                    // X (kapat) düğmesi alanı → ImGui
+    const int E = 6, G = 20;                // kenar kalınlığı / sağ-alt tutamağı
+    if (pt.x >= rc.right - G && pt.y >= rc.bottom - G) return HTBOTTOMRIGHT;
+    bool l = pt.x < rc.left + E, r = pt.x >= rc.right - E;
+    bool t = pt.y < rc.top + E,  b = pt.y >= rc.bottom - E;
+    if (l || r || t || b) {
+        if (t && l) return HTTOPLEFT;
+        if (t && r) return HTTOPRIGHT;
+        if (b && l) return HTBOTTOMLEFT;
+        if (b && r) return HTBOTTOMRIGHT;
+        if (t) return HTTOP;
+        if (b) return HTBOTTOM;
+        return l ? HTLEFT : HTRIGHT;
+    }
+    if (pt.y < tbh) return HTCAPTION;       // ImGui başlık şeridi → pencereyi TAŞI
+    return HTCLIENT;
+}
+// form penceresi oluştur (form ilk kez görünür olduğunda)
+static FormHost* HostEnsure(IMOD::FormBase* f) {
+    FormHost* e = HostByForm(f);
+    if (e) return e;
+    if (!g_dev || !g_ctx) return nullptr;
+    FormHost* h = new FormHost();
+    h->form = f;
+    h->style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+    int w = f->DesignW > 0 ? f->DesignW : 430;
+    int ht = f->DesignH > 0 ? f->DesignH : 460;
+    RECT wr = { 0, 0, w, ht };
+    AdjustWindowRect(&wr, h->style, FALSE);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int idx = (int)g_hosts.size();
+    int x = (sw - ww) / 2, y = (sh - wh) / 2;                            // ilk form: ortala
+    if (idx > 0) { x = 60 + (idx % 12) * 36; y = 60 + (idx % 12) * 36; } // sonrakiler: basamaklı
+    if (x < 0) x = 0; if (y < 0) y = 0;
+    const char* t8 = (f->Title && *f->Title) ? f->Title : f->Name;
+    h->hwnd = CreateWindowExW(WS_EX_APPWINDOW, g_wcName, HostUtf8ToWide(t8).c_str(), h->style,
+                              x, y, ww, wh, nullptr, nullptr, g_hInstDll, nullptr);
+    if (!h->hwnd) { delete h; return nullptr; }
+    // takas zinciri: PAYLAŞILAN D3D cihazı üzerinde ek zincir (aynı fabrika)
+    DXGI_SWAP_CHAIN_DESC scd = {};
+    scd.BufferCount = 2;
+    scd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    scd.OutputWindow = h->hwnd;
+    scd.SampleDesc.Count = 1;
+    scd.Windowed = TRUE;
+    scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    IDXGIDevice* dxgiDev = nullptr; IDXGIAdapter* ad = nullptr; IDXGIFactory* fac = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(g_dev->QueryInterface(IID_PPV_ARGS(&dxgiDev))) &&
+        SUCCEEDED(dxgiDev->GetAdapter(&ad)) &&
+        SUCCEEDED(ad->GetParent(IID_PPV_ARGS(&fac))))
+        ok = SUCCEEDED(fac->CreateSwapChain(g_dev, &scd, &h->swap));
+    if (dxgiDev) dxgiDev->Release();
+    if (ad) ad->Release();
+    if (fac) fac->Release();
+    if (!ok || !h->swap) { DestroyWindow(h->hwnd); delete h; return nullptr; }
+    HostCreateRTV(*h);
+    h->ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(h->ctx);
+    IMOD::SetupFonts();                     // fonts/ — DLL'İN yanında (IMOD_MODULE)
+    ImGuiIO& hio = ImGui::GetIO(); (void)hio;
+    hio.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    hio.IniFilename = nullptr;              // imgui.ini YOK → TASARIM boyutu
+    __THEMECALL__
+    ImGui_ImplWin32_Init(h->hwnd);
+    ImGui_ImplDX11_Init(g_dev, g_ctx);
+    g_hosts.push_back(h);
+    ShowWindow(h->hwnd, SW_SHOW);
+    UpdateWindow(h->hwnd);
+    return h;
+}LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    FormHost* hh = HostByHwnd(hWnd);
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencere kapanırken (dying) ImGui
+    // işleyicisine ASLA girme — bağlam yok edildikten sonra gelen mesajlar
+    // SERBEST belleği okur (imgui_impl_win32.cpp:641 okuma ihlali bd=0x..F7).
+    ImGuiContext* _prevCtx = nullptr;
+    bool _skip = (hh && hh->dying);
+    if (!_skip && hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = !_skip && ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
+    if (_handled) return true;
+    switch (msg) {
+    case WM_SIZE:
+        if (wParam == SIZE_MINIMIZED) return 0;
+        if (hh) { hh->rw = LOWORD(lParam); hh->rh = HIWORD(lParam); }
+        return 0;
+    case WM_GETMINMAXINFO:                  // form penceresi aşırı küçülmesin
+        if (hh) { MINMAXINFO* mmi = (MINMAXINFO*)lParam; mmi->ptMinTrackSize.x = 140; mmi->ptMinTrackSize.y = 100; return 0; }
+        break;
+    case WM_CLOSE:                          // formu kapatmak = O formu TAM kapatmak
+        if (hh && hh->form) { hh->form->Close(); return 0; }
+        break;
+    case WM_NCHITTEST:                      // çerçevesiz sürükle/boyutlandır
+        if (hh) return NcHitTest(hWnd, lParam);
+        break;
+    case WM_SYSCOMMAND:
+        if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
+        break;
+    // NOT: WM_DESTROY'da PostQuitMessage YOK — DLL'de form penceresi kapanışı
+    // İŞLEMİ/iş parçacığını bitirmez (INSERT ile menü geri açılır).
+    }
+    return DefWindowProcW(hWnd, msg, wParam, lParam);
+}
+
+// form karesi — exe "Panel:YOK" ile aynı: pencere yoksa açılır, OnLoad/Timer
+// doğru ImGui bağlamı aktifken çalışır, çizim + sunum bu pencereye yapılır.
+static void HostFrameCB(IMOD::FormBase* f, float dt) {
+    FormHost* h = HostEnsure(f);
+    if (!h) return;
+    ImGui::SetCurrentContext(h->ctx);
+    if (h->rw != 0 || h->rh != 0) {         // pencere boyutlandı → arabellekler
+        ImGui_ImplDX11_InvalidateDeviceObjects();
+        HostCleanupRTV(*h);
+        h->swap->ResizeBuffers(0, h->rw, h->rh, DXGI_FORMAT_UNKNOWN, 0);
+        h->rw = h->rh = 0;
+        HostCreateRTV(*h);
+    }
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    if (!f->Loaded) { f->OnLoad(); f->Loaded = true; }
+    f->TickTimers(dt);
+    f->Render();
+    h->titleBarH = (int)(ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetFontSize()) + 1;
+    ImGui::Render();
+    const float clear[] = { 0.08f, 0.09f, 0.12f, 1.00f };
+    g_ctx->OMSetRenderTargets(1, &h->rtv, nullptr);
+    g_ctx->ClearRenderTargetView(h->rtv, clear);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    h->swap->Present(1, 0);
+}
+
+// ---- render iş parçacığı -----------------------------------------------------
+static DWORD WINAPI RenderThread(LPVOID) {
+    if (InterlockedCompareExchange(&g_threadUp, 1, 0) != 0) return 0;   // zaten açık
+    g_quit = 0;
+    // DllMain'in loader kilidini BIRAKMASINI bekle: iş parçacığı DllMain içinde
+    // başlatılıyor; D3D11 kurulumu kilit TUTULURKEN yapılırsa ölümcül kilit
+    //lenebilir (200 ms güvenli üst sınır).
+    for (int i = 0; i < 20 && !g_dllMainDone && !g_quit; i++) Sleep(10);
+    if (g_quit) { InterlockedExchange(&g_threadUp, 0); return 0; }
+    WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, g_hInstDll, nullptr, nullptr, nullptr, nullptr, g_wcName, nullptr };
+    RegisterClassExW(&wc);
+    if (!CreateDevice()) { UnregisterClassW(g_wcName, g_hInstDll); InterlockedExchange(&g_threadUp, 0); return 0; }
+
+    IMOD::App app;
+    IMOD::g_app = &app;
+    app.HostFrame = HostFrameCB;             // HER FORM kendi penceresinde çizilir
+    __STARTFORM__ __STARTVAR__;                   // açılış formu (editörde işaretlenen)
+    __STARTVAR__.Name = "__STARTFORM__";         // GotoForm/ShowForm ada göre bulur
+    __STARTVAR__.DesignW = __STARTW__;            // tasarım boyutu = pencere boyutu
+    __STARTVAR__.DesignH = __STARTH__;
+    __STARTVAR__.Title = u8"__STARTTITLE__";      // görev çubuğu + ImGui başlığı
+    app.Register(&__STARTVAR__);
+    __STARTVAR__.Show();
+
+    DWORD tPrev = GetTickCount();
+    bool insPrev = false;
+    while (!g_quit) {
+        MSG msg;
+        while (PeekMessage(&msg, nullptr, 0U, 0U, PM_REMOVE)) {
+            TranslateMessage(&msg); DispatchMessage(&msg);
+        }
+        DWORD tNow = GetTickCount();
+        float dt = (tNow - tPrev) / 1000.0f; if (dt > 0.25f) dt = 0.25f;
+        tPrev = tNow;
+        // INSERT tuşu → menüyü aç/kapa (imod_toggle() isteği de burada uygulanır)
+        bool ins = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+        bool wantToggle = (ins && !insPrev) || InterlockedExchange(&g_toggleReq, 0) != 0;
+        insPrev = ins;
+        if (wantToggle) {
+            if (app.AnyVisible()) { for (auto* f : app.Forms) f->Hide(); }
+            else __STARTVAR__.Show();       // menüyü geri aç (açılış formu)
+        }
+        if (!app.AnyVisible()) {
+            // tüm formlar kapalı → pencereleri gizle ve INSERT'i bekle;
+            // İŞLEM YAŞAR (DLL konağı ASLA kapatılmaz)
+            for (auto* hh : g_hosts) if (IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+            Sleep(15);
+            continue;
+        }
+        app.Frame(dt);
+        // pencere ↔ form görünürlüğü eşit tut: gizlenen formun penceresi gizlenir
+        // (HideForm/GotoForm/CloseForm + X düğmesi), YENİDEN açılan formunki geri
+        // GÖSTERİLİR (INSERT ile menü geri dönünce pencere de geri gelsin!)
+        for (auto* hh : g_hosts) {
+            if (hh->form->Visible && !IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_SHOW);
+            if (!hh->form->Visible && IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+        }
+    }
+    // TEMİZLİK (v7.7 sırası — kapatma çöküşü düzeltmesi): ÖNCE pencereler,
+    // SONRA takas zincirleri, EN SON ImGui bağlamları.
+    for (auto* hh : g_hosts) hh->dying = true;          // WndProc: ImGui'e dokunma
+    for (auto* hh : g_hosts) {
+        if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }   // 1) PENCERE
+        HostCleanupRTV(*hh);
+        if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
+        ImGui::SetCurrentContext(hh->ctx);                                // 2) IMGUI BAĞLAMI
+        ImGui_ImplDX11_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext(hh->ctx);
+        delete hh;
+    }
+    g_hosts.clear();
+    IMOD::g_app = nullptr;
+    UnregisterClassW(g_wcName, g_hInstDll);
+    if (g_ctx) { g_ctx->Release(); g_ctx = nullptr; }
+    if (g_dev) { g_dev->Release(); g_dev = nullptr; }
+    InterlockedExchange(&g_threadUp, 0);
+    return 0;
+}
+
+// ---- dışa açılan API (LoadLibrary + GetProcAddress ile) ----------------------
+extern "C" __declspec(dllexport) BOOL WINAPI imod_start() {
+    if (g_threadUp) return TRUE;                     // zaten çalışıyor
+    HANDLE t = CreateThread(nullptr, 0, RenderThread, nullptr, 0, nullptr);
+    if (!t) return FALSE;
+    CloseHandle(t);
+    return TRUE;
+}
+extern "C" __declspec(dllexport) void WINAPI imod_stop() { InterlockedExchange(&g_quit, 1); }
+extern "C" __declspec(dllexport) void WINAPI imod_toggle() {
+    if (!g_threadUp) { imod_start(); return; }       // kapalıysa başlat
+    InterlockedExchange(&g_toggleReq, 1);            // açıksa thread içinde tersle
+}
+
+// ---- DLL giriş noktası --------------------------------------------------------
+BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_hInstDll = hInst;
+        DisableThreadLibraryCalls(hInst);
+        // ENJEKSİYON: DLL yüklenir yüklenmez menü açılır. Ağır iş (D3D11, ImGui)
+        // iş parçacığında — g_dllMainDone işareti DllMain çıkışında konur.
+        imod_start();
+        InterlockedExchange(&g_dllMainDone, 1);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        InterlockedExchange(&g_quit, 1);   // iş parçacığı temiz çıksın
+    }
+    return TRUE;
+}
+)MAINDLL";
+
+
 static std::string LowerFirst(std::string s) {
     if (!s.empty()) s[0] = (char)tolower((unsigned char)s[0]);
     return s;
 }
 
 std::string EmitMainCpp() {
-    std::string s = kBackendMain[g_settings.backend];
+    // v7.7 "Proje: DLL" → dllmain.cpp şablonu (enjeksiyon modu; HER FORM kendi
+    // penceresinde — "Panel: YOK" davranışı; INSERT aç/kapa; imod_start/stop).
+    // EXE → seçili backend şablonu (Panel: VAR/YOK anahtarla).
+    std::string s = forms::ProjectDll() ? kMainDll : kBackendMain[g_settings.backend];
     std::string themeCall = theme::GenThemeApiCall(g_settings.themeId);
     size_t p;
     while ((p = s.find("__THEMECALL__")) != std::string::npos)
@@ -2994,6 +3387,7 @@ static std::string BackendImpl() {
 
 std::string EmitVcxproj(const std::string& pn) {
     bool sdk = g_settings.useSdk && !SdkRootNow().empty();
+    bool dll = forms::ProjectDll();   // v7.7: DLL → DynamicLibrary + dllmain.cpp
     std::ostringstream o;
     o << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     o << "<Project DefaultTargets=\"Build\" ToolsVersion=\"16.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n";
@@ -3015,7 +3409,7 @@ std::string EmitVcxproj(const std::string& pn) {
     const char* toolset = ToolsetOf(g_settings.vsYear);
     auto Cfg = [&](const char* cfg, const char* plat, bool debug) {
         o << "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='" << cfg << "|" << plat << "'\" Label=\"Configuration\">\n";
-        o << "    <ConfigurationType>Application</ConfigurationType>\n    <UseDebugLibraries>" << (debug ? "true" : "false") << "</UseDebugLibraries>\n";
+        o << "    <ConfigurationType>" << (dll ? "DynamicLibrary" : "Application") << "</ConfigurationType>\n    <UseDebugLibraries>" << (debug ? "true" : "false") << "</UseDebugLibraries>\n";
         o << "    <PlatformToolset>" << toolset << "</PlatformToolset>\n    <CharacterSet>Unicode</CharacterSet>\n  </PropertyGroup>\n";
     };
     Cfg("Debug", "Win32", true); Cfg("Release", "Win32", false);
@@ -3030,7 +3424,7 @@ std::string EmitVcxproj(const std::string& pn) {
         o << "    <Link>\n      <SubSystem>Windows</SubSystem>\n";
         if (sdk)
             o << "      <AdditionalLibraryDirectories>$(ImGuiSdkRoot)\\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>\n";
-        o << "      <AdditionalDependencies>" << BackendLibsVcx() << ";%(AdditionalDependencies)</AdditionalDependencies>\n    </Link>\n";
+        o << "      <AdditionalDependencies>" << (dll ? "d3d11.lib;dxgi.lib;d3dcompiler.lib" : BackendLibsVcx()) << ";%(AdditionalDependencies)</AdditionalDependencies>\n    </Link>\n";
         if (sdk) {
             // v7: fonts klasorunu ciktiya tasi (Turkce glifler calisma aninda da hazir)
             o << "    <PostBuildEvent>\n      <Command>xcopy /E /I /Y \"$(ProjectDir)fonts\" \"$(OutDir)fonts\" 2&gt;nul\nexit 0</Command>\n    </PostBuildEvent>\n";
@@ -3043,7 +3437,7 @@ std::string EmitVcxproj(const std::string& pn) {
     Link("Debug", "x64", "Debug"); Link("Release", "x64", "Release");
     // kaynaklar
     o << "  <ItemGroup>\n";
-    o << "    <ClCompile Include=\"main.cpp\" />\n";
+    o << "    <ClCompile Include=\"" << (dll ? "dllmain.cpp" : "main.cpp") << "\" />\n";
     for (auto& f : forms::All()) o << "    <ClCompile Include=\"" << f.name << ".cpp\" />\n";
     if (sdk) {
         // v7: SDK kaynaklari %APPDATA%\imgui_sdk'dan DERLENIR (projeye kopya yok)
@@ -3051,7 +3445,7 @@ std::string EmitVcxproj(const std::string& pn) {
         o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\imgui_draw.cpp\" />\n";
         o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\imgui_tables.cpp\" />\n";
         o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\imgui_widgets.cpp\" />\n";
-        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\backends\\" << BackendImpl() << "\" />\n";
+        o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\backends\\" << (dll ? "imgui_impl_dx11.cpp" : BackendImpl()) << "\" />\n";
         o << "    <ClCompile Include=\"$(ImGuiSdkRoot)\\src\\backends\\imgui_impl_win32.cpp\" />\n";
     } else {
         o << "    <ClCompile Include=\"imgui\\imgui.cpp\" />\n";
@@ -3059,7 +3453,7 @@ std::string EmitVcxproj(const std::string& pn) {
         o << "    <ClCompile Include=\"imgui\\imgui_tables.cpp\" />\n";
         o << "    <ClCompile Include=\"imgui\\imgui_widgets.cpp\" />\n";
         o << "    <ClCompile Include=\"imgui\\imgui_demo.cpp\" />\n";
-        o << "    <ClCompile Include=\"imgui\\backends\\" << BackendImpl() << "\" />\n";
+        o << "    <ClCompile Include=\"imgui\\backends\\" << (dll ? "imgui_impl_dx11.cpp" : BackendImpl()) << "\" />\n";
         o << "    <ClCompile Include=\"imgui\\backends\\imgui_impl_win32.cpp\" />\n";
     }
     o << "  </ItemGroup>\n";
@@ -3079,6 +3473,7 @@ std::string EmitVcxproj(const std::string& pn) {
 std::string EmitVcxprojFilters(const std::string& pn) {
     (void)pn;
     bool sdk = g_settings.useSdk && !SdkRootNow().empty();
+    bool dll = forms::ProjectDll();   // v7.7
     std::ostringstream o;
     o << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     o << "<Project ToolsVersion=\"4.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n";
@@ -3089,14 +3484,14 @@ std::string EmitVcxprojFilters(const std::string& pn) {
     auto CC = [&](const std::string& f, const char* filt) {
         o << "    <ClCompile Include=\"" << f << "\">\n      <Filter>" << filt << "</Filter>\n    </ClCompile>\n";
     };
-    CC("main.cpp", "Kaynak Dosyalar");
+    CC(dll ? "dllmain.cpp" : "main.cpp", "Kaynak Dosyalar");
     for (auto& f : forms::All()) CC(f.name + ".cpp", "Kaynak Dosyalar");
     if (sdk) {
         CC("$(ImGuiSdkRoot)\\src\\imgui.cpp", "ImGui SDK");
         CC("$(ImGuiSdkRoot)\\src\\imgui_draw.cpp", "ImGui SDK");
         CC("$(ImGuiSdkRoot)\\src\\imgui_tables.cpp", "ImGui SDK");
         CC("$(ImGuiSdkRoot)\\src\\imgui_widgets.cpp", "ImGui SDK");
-        CC("$(ImGuiSdkRoot)\\src\\backends\\" + BackendImpl(), "ImGui SDK");
+        CC("$(ImGuiSdkRoot)\\src\\backends\\" + std::string(dll ? "imgui_impl_dx11.cpp" : BackendImpl()), "ImGui SDK");
         CC("$(ImGuiSdkRoot)\\src\\backends\\imgui_impl_win32.cpp", "ImGui SDK");
     } else {
         CC("imgui\\imgui.cpp", "ImGui SDK");
@@ -3104,7 +3499,7 @@ std::string EmitVcxprojFilters(const std::string& pn) {
         CC("imgui\\imgui_tables.cpp", "ImGui SDK");
         CC("imgui\\imgui_widgets.cpp", "ImGui SDK");
         CC("imgui\\imgui_demo.cpp", "ImGui SDK");
-        CC("imgui\\backends\\" + BackendImpl(), "ImGui SDK");
+        CC("imgui\\backends\\" + std::string(dll ? "imgui_impl_dx11.cpp" : BackendImpl()), "ImGui SDK");
         CC("imgui\\backends\\imgui_impl_win32.cpp", "ImGui SDK");
     }
     o << "  </ItemGroup>\n";
@@ -3121,6 +3516,7 @@ std::string EmitVcxprojFilters(const std::string& pn) {
 
 std::string EmitMingwScript(const std::string& pn) {
     bool sdk = g_settings.useSdk && !SdkRootNow().empty();
+    bool dll = forms::ProjectDll();   // v7.7: DLL → -shared (dllmain.cpp, hep DX11)
     const char* backendFlag = "-ld3d11 -ldxgi -ld3dcompiler";
     std::string implFile = "imgui_impl_dx11.cpp";
     // v7.4: imgui_impl_win32.cpp HER backend'le derlenir → -ldwmapi hepsinde
@@ -3132,6 +3528,7 @@ std::string EmitMingwScript(const std::string& pn) {
     case EditorBackend::DX12: backendFlag = "-ld3d12 -ldxgi -ld3dcompiler -ldwmapi"; implFile = "imgui_impl_dx12.cpp"; break;
     case EditorBackend::OPENGL3: backendFlag = "-lopengl32 -ldwmapi"; implFile = "imgui_impl_opengl3.cpp"; break;
     }
+    if (dll) { backendFlag = "-ld3d11 -ldxgi -ld3dcompiler -ldwmapi"; implFile = "imgui_impl_dx11.cpp"; }
     std::ostringstream o;
     o << "#!/bin/bash\n# IMGUI_GOD_SSSTIER uretimi - MinGW/GCC/clang bagimsiz derleme (x64)\n";
     if (sdk) o << "# v7: ImGui SDK %APPDATA%\\imgui_sdk'dan derlenir (projeye kopya yok)\n";
@@ -3148,23 +3545,33 @@ std::string EmitMingwScript(const std::string& pn) {
         o << "SDK=\"${IMGOD_SDK:-}\"\n";
         o << "[ -n \"$SDK\" ] || SDK=\"${APPDATA//\\\\//}/imgui_sdk\"\n";
         o << "[ -f \"$SDK/src/imgui.cpp\" ] || { echo \"ImGui SDK yok: $SDK (imgui_sdk.zip'i %APPDATA%'ya cikartin)\"; exit 1; }\n";
-        o << "SRCS=\"main.cpp";
+        o << "SRCS=\"" << (dll ? "dllmain.cpp" : "main.cpp");
         for (auto& f : forms::All()) o << " " << f.name << ".cpp";
         o << " $SDK/src/imgui.cpp $SDK/src/imgui_draw.cpp $SDK/src/imgui_tables.cpp $SDK/src/imgui_widgets.cpp";
         o << " $SDK/src/backends/" << implFile << " $SDK/src/backends/imgui_impl_win32.cpp\"\n";
-        o << "\"$CXX\" -O2 -std=c++17 -municode -mwindows -static -o Bin/" << pn << ".exe $SRCS "
-          << " -I. -I\"$SDK/include\" -I\"$SDK/include/backends\" " << backendFlag
-          << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
+        if (dll)
+            o << "\"$CXX\" -O2 -std=c++17 -shared -static -o Bin/" << pn << ".dll $SRCS "
+              << " -I. -I\"$SDK/include\" -I\"$SDK/include/backends\" " << backendFlag
+              << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
+        else
+            o << "\"$CXX\" -O2 -std=c++17 -municode -mwindows -static -o Bin/" << pn << ".exe $SRCS "
+              << " -I. -I\"$SDK/include\" -I\"$SDK/include/backends\" " << backendFlag
+              << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
     } else {
-        o << "SRCS=\"main.cpp";
+        o << "SRCS=\"" << (dll ? "dllmain.cpp" : "main.cpp");
         for (auto& f : forms::All()) o << " " << f.name << ".cpp";
         o << " imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp imgui/imgui_widgets.cpp";
         o << " imgui/backends/" << implFile << " imgui/backends/imgui_impl_win32.cpp\"\n";
-        o << "\"$CXX\" -O2 -std=c++17 -municode -mwindows -static -o Bin/" << pn << ".exe $SRCS "
-          << " -I. -Iimgui -Iimgui/backends " << backendFlag
-          << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
+        if (dll)
+            o << "\"$CXX\" -O2 -std=c++17 -shared -static -o Bin/" << pn << ".dll $SRCS "
+              << " -I. -Iimgui -Iimgui/backends " << backendFlag
+              << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
+        else
+            o << "\"$CXX\" -O2 -std=c++17 -municode -mwindows -static -o Bin/" << pn << ".exe $SRCS "
+              << " -I. -Iimgui -Iimgui/backends " << backendFlag
+              << " -luuid -lole32 -lgdi32 -lwinmm -limm32\n";
     }
-    o << "echo OK: Bin/" << pn << ".exe\n";
+    o << "echo OK: Bin/" << pn << (dll ? ".dll" : ".exe") << "\n";
     return o.str();
 }
 
@@ -3322,10 +3729,10 @@ bool EmitProject(const std::string& folder) {
         sig += " theme=" + std::to_string(g_settings.themeId);
         sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
         sig += " vs=" + std::to_string(g_settings.vsYear);
-        sig += " fw=5";   // v7.6 çerçeve sürümü — HER FORM kendi penceresinde (Panel:YOK):
-                             // ShowForm YENİ pencere açar, X küçük (CloseForm), boyut
-                             // karışması yok. (fw farklıysa main.cpp yenilenir)
+        sig += " fw=6";   // v7.7 çerçeve sürümü — kapanış sırası düzeltmesi (çöküş),
+                             // "Proje: DLL" modu. fw farklıysa ana dosya yenilenir.
         sig += " panel=" + std::string(forms::PanelApp() ? "1" : "0");
+        sig += " kind=" + std::string(forms::ProjectDll() ? "dll" : "exe");   // v7.7
         sig += " startup=" + std::string(forms::At((size_t)startIdx) ? forms::At((size_t)startIdx)->name : "Form1");
         sig += " forms=";
         for (size_t i = 0; i < forms::Count(); i++)
@@ -3349,7 +3756,9 @@ bool EmitProject(const std::string& folder) {
             for (auto& ch : ttl) if ((unsigned char)ch < 0x20) ch = ' ';
             sig += " title=" + ttl;
         }
-        std::string mainPath = JoinPathA(projDir, "main.cpp");
+        // v7.7: "Proje: DLL" → ana dosya dllmain.cpp (EXE → main.cpp)
+        bool dll = forms::ProjectDll();
+        std::string mainPath = JoinPathA(projDir, dll ? "dllmain.cpp" : "main.cpp");
         std::string old;
         bool keep = false;
         if (ReadFileTextA(mainPath, old)) {
@@ -3366,6 +3775,11 @@ bool EmitProject(const std::string& folder) {
         if (!keep) {
             mc = sig + "\n" + mc;
             if (!WriteFileTextA(mainPath, mc)) return false;
+        }
+        // v7.7: EXE↔DLL geçişinde karşıt türün eski dosyası projede kalmasın
+        {
+            std::string stale = JoinPathA(projDir, dll ? "main.cpp" : "dllmain.cpp");
+            if (FileExistsA(stale)) remove(stale.c_str());
         }
     }
     // formlar — v7.1: eski .cpp'deki işleyici gövdeleri KORUNARAK yeniden üretilir
@@ -3431,7 +3845,21 @@ bool EmitProject(const std::string& folder) {
         rd += std::string("Pencere modu: ") + (forms::PanelApp()
             ? "Panel: VAR — 'IMOD — Uygulama' paneli içinde yüzen formlar (klasik mod)"
             : "Panel: YOK — HER FORM kendi çerçevesiz penceresiyle masaüstünde: ShowForm YENİ pencere açar,\n"
-              "             başlıktaki küçük X formu TAM kapatır (CloseForm), tümü kapanınca uygulama biter") + "\n\n";
+              "             başlıktaki küçük X formu TAM kapatır (CloseForm), tümü kapanınca uygulama biter") + "\n";
+        // v7.7: proje türü (EXE/DLL) bilgisi
+        if (forms::ProjectDll()) {
+            rd += "Proje turu: DLL - ENJEKSIYON modu (v7.7)\n";
+            rd += "  * DLL'i bir isleme enjekte et (veya bir program LoadLibrary ile yuklesin)\n";
+            rd += "    -> formlar KENDI cercevesiz pencereleriyle acilir (Panel:YOK davranisi -\n";
+            rd += "       konagin penceresinden bagimsiz, disina da suruklenebilir)\n";
+            rd += "  * INSERT tusu: menuyu gizle / geri ac (tumu kapaliyken thread bekler;\n";
+            rd += "    enjekte edilen islem ASLA kapatilmaz - ExitProcess cagrilamaz)\n";
+            rd += "  * Elle kontrol (GetProcAddress): imod_start() / imod_stop() / imod_toggle()\n";
+            rd += "  * fonts/ klasorunu DLL'IN YANINA kopyalayin (fontlar DLL'in klasorunde aranir)\n";
+            rd += "  * DLL uretimi hep DirectX 11 kullanir (kendi cihazi - konagin motoru onemsiz)\n\n";
+        } else {
+            rd += "Proje turu: EXE - normal uygulama (wWinMain)\n\n";
+        }
     }
     rd += "Formlar arası geçiş — herhangi bir olay işleyiciden (API adı v7.4: IMOD):\n";
     rd += "  IMOD::g_app->GotoForm(\"Form2\");   // diğer formları kapatır, Form2'yi açar (geçiş)\n";

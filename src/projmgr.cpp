@@ -342,8 +342,9 @@ bool CreateProject(const CreateParams& p, std::string* err) {
 
 // ---------------------------------------------------------------------------
 //  eylemler
-bool OpenInVS(ProjectEntry& e, std::string* err) {
+bool OpenInVS(ProjectEntry& e, std::string* err, std::string* note) {
     if (err) err->clear();
+    if (note) note->clear();
     if (!FileExistsA(e.sln)) {
         // sln kaybolduysa proje klasöründe ara
         std::string cand = JoinPathA(e.dir, BaseNameA(e.sln));
@@ -358,6 +359,8 @@ bool OpenInVS(ProjectEntry& e, std::string* err) {
     if (ok) {
         e.lastOpened = NowStr();
         SaveHistory();
+        // v7.7: "proje zaten açıksa tekrar sln açma" — öne getirme notu taşı
+        if (note && !used.empty()) *note = used;
     } else if (err) *err = lerr;
     return ok;
 }
@@ -408,11 +411,12 @@ bool OpenProjectFull(ProjectEntry& e, std::string* status) {
     std::string note;
     bool hadDesign = false;
     bool designOk = LoadDesign(e, &note, &hadDesign);
-    std::string verr;
-    bool vsOk = OpenInVS(e, &verr);
+    std::string verr, vnote;
+    bool vsOk = OpenInVS(e, &verr, &vnote);
     if (status) {
         *status = e.name + ": " + (designOk ? note : "tasarim yuklenemedi") +
-                  (vsOk ? " | VS acildi" : (" | VS acilmadi: " + verr));
+                  (vsOk ? (vnote.empty() ? " | VS acildi" : (" | VS " + vnote))
+                        : (" | VS acilmadi: " + verr));
     }
     return designOk;   // tasarım yüklendiyse editöre geç
 }
