@@ -1,0 +1,2 @@
+total=1 ok=1 fail=0 backend=dx11
+0	OK	Dx11 · x64 · Release	x64	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin/V7Projeler/V82Denem\x64\Release\V82Denem.exe

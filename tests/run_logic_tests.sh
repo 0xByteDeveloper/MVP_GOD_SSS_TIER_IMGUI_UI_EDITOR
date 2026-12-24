@@ -90,4 +90,13 @@ if [ -f tests/test_v88_logic.cpp ]; then
     /tmp/test_v88
     [ "${PIPESTATUS[0]}" = "0" ] || exit 1
 fi
+
+if [ -f tests/test_v89_logic.cpp ]; then
+    echo "== v8.9 mantık testleri (snapline YÖN KURALI — üst/alt eşitsizlik düzeltmesi) =="
+    # yalnız snap.h'e bağlı → tek dosya derleme (hızlı; canvas.cpp Mingw derlemesinde
+    # ve kaynak işareti kontrollerinde doğrulanır)
+    g++ -std=c++17 -Isrc -o /tmp/test_v89 tests/test_v89_logic.cpp
+    /tmp/test_v89
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
 echo "OK: tum mantik testleri tamam"

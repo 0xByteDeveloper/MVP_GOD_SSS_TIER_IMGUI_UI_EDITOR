@@ -1,4 +1,4 @@
-# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.8)
+# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.9)
 
 M2GodWin32 Faz 2.30 evreninin **saf Dear ImGui** dönüşümü: WYSIWYG form tasarımcısı +
 kod üreticisi + **Proje Yöneticisi**. Editör tamamen ImGui ile çizilir; ürettiği projeler
@@ -93,6 +93,27 @@ tests/                17 Wine senaryosu + mantık testleri (v7..v8.4) + make_sdk
 ```
 
 ## Sürüm notları
+- v8.9: **SNAPLINE YÖN KURALI — üst/alt eşitsizlik düzeltmesi** (kullanıcı: "bazı
+  objeler alt kenara, bazı objeler üst kenarına göre hizalıyor; bu eşit olmalı —
+  yukarı sürüklersem yukarı kenar, aşağı sürüklüyorsam aşağı kenar gibi").
+  KÖK NEDEN: v8.8'de üst/alt/merkez adayları arasından SALT "en yakın" kazanıyor;
+  boyları biraz farklı nesnelerde (Δh ≤ 12 px) aynı bölgede üç aday birden eşik
+  içinde kalıyor ve 1 px'lik fare oynaması kazanan kenarı üst↔merkez↔alt
+  arasında ZIPLATIYORDU (rastgele görünüyordu).
+  **v8.9 KURALI (src/snap.h + src/canvas.cpp):** sürükleme YÖNÜ (eksen başına
+  net fare deltası, ±1.5 px ölü bölge) hizalanacak kenarı belirler:
+  - YUKARI sürükleme → **ÜST kenar** hizası (eşik 6 px içindeyse KESİN kazanır —
+    merkez/alt kenar daha yakın olsa bile);
+  - AŞAĞI → **ALT kenar**; SOLA → **SOL**; SAĞA → **SAĞ**;
+  - yön kenarı hiçbir nesnede yakında değilse v8.8 "en yakın aday" düşüşü
+    (x2 senaryosu korunur: sağa sürüklerken sol kenarlar yine hizalanabilir);
+  - eksende net hareket yoksa (saf dikey/saf yatay sürüklemede öteki eksen)
+    v8.8 davranışı aynen sürer.
+  Sonuç: aynı konuma yukarı sürükleyince ÜST kenar, aşağı sürükleyince ALT
+  kenar hizalanır (Wine e2e ile kanıtlandı: aynı ara konum y=62 → yukarı=60,
+  aşağı=66); tek yönlü sürükleme boyunca kenar seçimi asla değişmez.
+  Ayrıca form pseudo-hedefine sızan işaretçinin kapsam dışı okunması (UB)
+  kapatıldı — hedef dikdörtgeni artık adayda DEĞERLE saklanıyor.
 - v8.5: **SAHNE ÇÖKÜŞÜ DÜZELTMESİ** (kullanıcı: "panel=scene iken hep crash yedik —
   mt2hook kırmızı kutu çalışıyor, bu sistemi kullan"). mt2hook v2.4 (kanıtlanmış) ile
   ImGui DLL'i arasındaki 4 fark kapatıldı:

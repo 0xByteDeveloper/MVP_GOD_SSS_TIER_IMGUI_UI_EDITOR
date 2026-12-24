@@ -8,7 +8,7 @@ void Form1::Render() {
     ImGui::SetNextWindowSize(ImVec2(430, 460), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(u8"Form1", nullptr, 0)) { ImGui::End();
         return; }
-    ImGui::SetCursorPos(ImVec2(64, 80));
+    ImGui::SetCursorPos(ImVec2(60, 80));
     if (ImGui::Button(u8"TiklaBeni##button1", ImVec2(120, 28))) button1_Click();
     ImGui::SetCursorPos(ImVec2(60, 130));
     if (combo1.Draw()) combo1_SelectionChanged();

@@ -556,6 +556,8 @@ struct App {
     // nullptr = "Panel: VAR" (klasik konak pencere: formlar paylaşılan çerçevede
     // yüzen ImGui pencereleridir). ShowForm("Form2") → YOK modunda YENİ pencere.
     void (*HostFrame)(FormBase* f, float dtSec) = nullptr;
+    bool Floating = false;   // v8.0: true = SAHNE modu — form OYUN SAHNESİNDE serbest yüzen
+                             // ImGui penceresi olarak çizilir (dllmain.cpp F9 ile değiştirir)
     void Register(FormBase* f) { Forms.push_back(f); }
     void Frame(float dtSec) {
         for (auto* f : Forms) {
@@ -590,9 +592,15 @@ struct App {
 extern App* g_app;
 
 // —— fontlar: fonts/DejaVuSans.ttf (exe yanı/üstleri) — Türkçe destek ------
+// v7.7: DLL üretiminde dllmain.cpp bu makroyu KENDİ modülüne bağlar — fontlar
+// DLL'İN yanında aranır (enjekte edilen işlemin klasörü DEĞİL). EXE üretiminde
+// makro tanımsız kalır → nullptr = exe'nin kendisi (önceki davranış).
+#ifndef IMOD_MODULE
+#define IMOD_MODULE nullptr
+#endif
 inline std::string ProbeFontA(const char* rel) {
     char exeDir[MAX_PATH];
-    GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
+    GetModuleFileNameA(IMOD_MODULE, exeDir, MAX_PATH);
     char* slash = strrchr(exeDir, '\\');
     if (slash) *slash = 0;
     const char* affixes[] = { "", "\\..", "\\..\\..", "\\..\\..\\.." };

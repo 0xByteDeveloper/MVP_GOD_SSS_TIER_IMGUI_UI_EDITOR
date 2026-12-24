@@ -1,0 +1,8 @@
+== IMGUI GOD Derleme Merkezi ==
+"C:\windows\system32\cmd.exe" /c ""Z:\home\z\my-project\work\god_editor\Bin/fakebuild.cmd" "Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\V82Denem.sln" -p:Configuration=Debug -p:Platform=x64 -p:OutDir="Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\opengl3\x64\\" -m -v:m -nologo -nr:false"
+
+  V82Denem -> Z:\home\z\my-project\work\god_editor\Bin\V7Projeler\V82Denem\Debug\opengl3\x64\V82Denem.exe
+    <ClCompile Include="$(ImGuiSdkRoot)\src\backends\imgui_impl_opengl3.cpp" />
+    <ClCompile Include="$(ImGuiSdkRoot)\src\backends\imgui_impl_win32.cpp" />
+   0 Uyarilar
+   0 Hatalar

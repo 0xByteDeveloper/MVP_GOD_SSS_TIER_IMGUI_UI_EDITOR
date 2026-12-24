@@ -1,4 +1,4 @@
-//== IMGOD:MAIN-SIG backend=0 theme=0 sdk=1 vs=2019 fw=5 panel=1 startup=Form1 forms=Form1 sizes=430x460 title=Form1
+//== IMGOD:MAIN-SIG backend=0 theme=0 sdk=1 vs=2019 fw=15 panel=1 scene=0 kind=exe startup=Form1 forms=Form1 sizes=430x460 title=Form1
 // main.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 11)
 #include "Global.h"
 #include "Form1.h"
@@ -72,6 +72,7 @@ struct FormHost {
     ImGuiContext* ctx = nullptr;             // bu formun ImGui bağlamı
     UINT rw = 0, rh = 0;                     // bekleyen yeniden boyutlandırma
     int titleBarH = 29;                      // WM_NCHITTEST sürükleme şeridi
+    bool dying = false;   // v7.7: pencere kapanıyor — WndProc ImGui'e dokunmaz
 };
 static void HostCreateRTV(FormHost& h) {
     ID3D11Texture2D* back = nullptr;
@@ -189,9 +190,13 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
     // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
     FormHost* hh = HostByHwnd(hWnd);
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencere kapanırken (dying) ImGui
+    // işleyicisine ASLA girme — bağlam yok edildikten sonra gelen mesajlar
+    // SERBEST belleği okur (imgui_impl_win32.cpp:641 okuma ihlali bd=0x..F7).
     ImGuiContext* _prevCtx = nullptr;
-    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
-    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    bool _skip = (hh && hh->dying);
+    if (!_skip && hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = !_skip && ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
     if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
     if (_handled) return true;
     switch (msg) {
@@ -331,16 +336,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         g_swap->Present(1, 0);
     }
-    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencereyi ÖNCE yok et, ImGui bağlamını
+    // SONRA kapat. (v7.6'da sıra tersti: DestroyContext'ten SONRA DestroyWindow
+    // mesaj gönderiyor → serbest bağlam okunuyordu → okuma erişimi ihlali.)
     if (g_ownWin) {
+        for (auto* hh : g_hosts) hh->dying = true;          // WndProc: ImGui'e dokunma
         for (auto* hh : g_hosts) {
-            ImGui::SetCurrentContext(hh->ctx);
+            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }   // 1) PENCERE
+            HostCleanupRTV(*hh);
+            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
+            ImGui::SetCurrentContext(hh->ctx);                                // 2) IMGUI BAĞLAMI
             ImGui_ImplDX11_Shutdown();
             ImGui_ImplWin32_Shutdown();
             ImGui::DestroyContext(hh->ctx);
-            HostCleanupRTV(*hh);
-            if (hh->swap) { hh->swap->Release(); hh->swap = nullptr; }
-            if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
             delete hh;
         }
         g_hosts.clear();

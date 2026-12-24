@@ -1,0 +1,11 @@
+# v8.9 YÖN KURALI GÖRSEL KANIT — draghold (tuş basılı) + x11snap (dışarıdan)
+add Button 40 100
+add Button 240 60
+set button2 Height 34
+snap off
+wait 30
+draghold button1 0 -38
+wait 100000
+release
+wait 30
+quit

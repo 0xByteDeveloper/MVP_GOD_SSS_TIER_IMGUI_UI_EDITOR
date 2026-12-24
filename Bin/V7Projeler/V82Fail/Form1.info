@@ -1,0 +1,15 @@
+{
+  "format": "imgod-project",
+  "version": 3,
+  "FormProps": {
+    "ClientSize": "430, 460",
+    "Name": "Form1",
+    "Text": "Form1"
+  },
+  "FormEvents": {
+  },
+  "FormW": 430,
+  "FormH": 460,
+  "Ctrls": [
+  ]
+}

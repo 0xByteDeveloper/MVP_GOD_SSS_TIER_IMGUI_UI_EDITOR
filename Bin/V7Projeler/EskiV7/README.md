@@ -13,6 +13,7 @@ güncellenir, işleyici gövdeleriniz korunur). Çift tık = VS'de işleyiciye g
 
 Açılış formu: Form1  (editörde form listesinde sağ tık → 'Açılış formu yap')
 Pencere modu: Panel: VAR — 'IMOD — Uygulama' paneli içinde yüzen formlar (klasik mod)
+Proje turu: EXE - normal uygulama (wWinMain)
 
 Formlar arası geçiş — herhangi bir olay işleyiciden (API adı v7.4: IMOD):
   IMOD::g_app->GotoForm("Form2");   // diğer formları kapatır, Form2'yi açar (geçiş)

@@ -1,4 +1,4 @@
-//== IMGOD:MAIN-SIG backend=4 theme=0 sdk=1 vs=2022 fw=5 panel=1 startup=Form1 forms=Form1 sizes=430x520 title=Form1
+//== IMGOD:MAIN-SIG backend=4 theme=0 sdk=1 vs=2022 fw=15 panel=1 scene=0 kind=exe startup=Form1 forms=Form1 sizes=430x520 title=Form1
 // main.cpp — IMGUI_GOD_SSSTIER üretimi (OpenGL 3)
 #include "Global.h"
 #include "Form1.h"
@@ -49,6 +49,7 @@ struct FormHost {
     ImGuiContext* ctx = nullptr;
     UINT rw = 0, rh = 0;
     int titleBarH = 29;
+    bool dying = false;   // v7.7: pencere kapanıyor — WndProc ImGui'e dokunmaz
 };
 
 static std::vector<FormHost*> g_hosts;
@@ -156,9 +157,13 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     // önceki bağlam geri yüklenir (mesaj pompası herhangi bir bağlamdayken
     // senkron mesaj gelebilir; bağlam sızmasın diye kaydet/geri-yükle)
     FormHost* hh = HostByHwnd(hWnd);
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: pencere kapanırken (dying) ImGui
+    // işleyicisine ASLA girme — bağlam yok edildikten sonra gelen mesajlar
+    // SERBEST belleği okur (imgui_impl_win32.cpp:641 okuma ihlali bd=0x..F7).
     ImGuiContext* _prevCtx = nullptr;
-    if (hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
-    bool _handled = ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
+    bool _skip = (hh && hh->dying);
+    if (!_skip && hh && hh->ctx) { _prevCtx = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(hh->ctx); }
+    bool _handled = !_skip && ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam) != 0;
     if (_prevCtx) ImGui::SetCurrentContext(_prevCtx);
     if (_handled) return true;
     switch (msg) {
@@ -198,7 +203,7 @@ static void HostFrameCB(IMOD::FormBase* f, float dt) {
     if (!wglMakeCurrent(h->hdc, h->hrc)) return;
     h->rw = h->rh = 0;                       // GL viewport her kare istemciden okunur
 
-    ImGui_ImplOpenGL3NewFrame();
+    ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     if (!f->Loaded) { f->OnLoad(); f->Loaded = true; }
@@ -289,17 +294,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         SwapBuffers(g_hdc);
     }
         wglMakeCurrent(g_hdc, g_hrc);
-    // v7.6: form pencereleri + ImGui bağlamları (Panel:YOK)
+    // v7.7 KAPATMA ÇÖKÜŞÜ DÜZELTMESİ: GL yüzeyini + pencereyi ÖNCE yok et,
+    // ImGui bağlamını SONRA kapat (v7.6 ters sıra → imgui_impl_win32.cpp:641 AV).
     if (g_ownWin) {
+        for (auto* hh : g_hosts) hh->dying = true;          // WndProc: ImGui'e dokunma
         for (auto* hh : g_hosts) {
-            ImGui::SetCurrentContext(hh->ctx);
-            ImGui_ImplOpenGL3_Shutdown();
-            ImGui_ImplWin32_Shutdown();
-            ImGui::DestroyContext(hh->ctx);
-            wglMakeCurrent(nullptr, nullptr);
+            wglMakeCurrent(nullptr, nullptr);                                 // 1) GL + PENCERE
             if (hh->hrc) { wglDeleteContext(hh->hrc); hh->hrc = nullptr; }
             if (hh->hdc) { ReleaseDC(hh->hwnd, hh->hdc); hh->hdc = nullptr; }
             if (hh->hwnd) { DestroyWindow(hh->hwnd); hh->hwnd = nullptr; }
+            ImGui::SetCurrentContext(hh->ctx);                                // 2) IMGUI BAĞLAMI
+            ImGui_ImplOpenGL3_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            ImGui::DestroyContext(hh->ctx);
             delete hh;
         }
         g_hosts.clear();

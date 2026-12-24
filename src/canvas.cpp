@@ -1287,6 +1287,11 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     // çizgilerine YAPIŞIR ("yakınsa aynı hizaya koy" — WinForms tasarımcı
     // davranışı); canlı mavi kılavuz çizgisi gösterilir. ALT basılıyken
     // geçici olarak KAPALI (VS'deki gibi).
+    // v8.9: + YÖN KURALI — kullanıcı "bazı objeler alt kenara, bazıları üst
+    // kenara göre hizalıyordu (eşitsizlik); yukarı sürüklersem üst kenar,
+    // aşağı sürüklersem alt kenar olsun" dedi: sürükleme YÖNÜ, hizalanacak
+    // kenarı YÖNETİR (yön kenarı eşiği içindeyse kesin kazanır; değilse v8.8
+    // "en yakın" düşüşü). Tek yönlü sürüklemede kenar seçimi asla zıplamaz.
     s_snapGX.active = false;  s_snapGY.active = false;
     if (s_dragBody && mpOk && ImGui::IsMouseDown(0)) {
         ImVec2 d(mp.x - s_dragStart.x, mp.y - s_dragStart.y);
@@ -1298,6 +1303,10 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         }
         g_modelDirty = true;
         // ---- v8.8 snapline hizalaması (ızgara yumuşatmasından SONRA → hizalama kazanır) ----
+        // v8.9 YÖN KURALI: sürükleme yönü = başlangıçtan ŞU ANA net fare
+        // deltası (d) — eksen başına ±1.5 px ölü bölge (dir=0 → saf v8.8).
+        // snap::Calc içinde: yön kenarı (yukarı→üst, aşağı→alt, sola→sol,
+        // sağa→sağ) eşiği içindeyse KESİN kazanır; yoksa en yakın aday.
         if (!io.KeyAlt && !s_dragOrig.empty()) {
             // sürüklenen kökler VE onların çocukları hedef olamaz (bizimle hareket ederler)
             auto draggedOrChild = [&](Ctrl* c) {
@@ -1326,8 +1335,17 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
                 tg.push_back(snap::Rect{ emin.x - s_formPos.x, emin.y - s_formPos.y,
                                          emax.x - s_formPos.x, emax.y - s_formPos.y });
             }
+            // v8.9: sürükleme yönü (net delta; ölü bölge ±1.5 px) — yön kenarı
+            // baskın: yukarı sürükleme → ÜST kenar, aşağı → ALT, sola → SOL,
+            // sağa → SAĞ hizalar (kullanıcının "eşitlik" talebi)
+            int dirX = 0, dirY = 0;
+            if      (d.x < -1.5f) dirX = -1;
+            else if (d.x >  1.5f) dirX = +1;
+            if      (d.y < -1.5f) dirY = -1;
+            else if (d.y >  1.5f) dirY = +1;
             snap::Result sr = snap::Calc(g, tg.data(), (int)tg.size(),
-                                          (float)m.formW, (float)m.formH, 6.0f);
+                                          (float)m.formW, (float)m.formH, 6.0f,
+                                          dirX, dirY);
             if (sr.dx != 0.0f || sr.dy != 0.0f) {
                 int ix = (int)(sr.dx < 0 ? sr.dx - 0.5f : sr.dx + 0.5f);   // yuvarla
                 int iy = (int)(sr.dy < 0 ? sr.dy - 0.5f : sr.dy + 0.5f);

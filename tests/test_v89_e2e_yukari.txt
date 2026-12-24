@@ -1,0 +1,20 @@
+# v8.9 SNAPLINE E2E — YÖN KURALI / YUKARI (Wine + Xvfb altında)
+# Kullanıcı: "yukarı sürüklüyorsam yukarı (üst) kenar hizalansın — eşitsizlik var"
+#
+# button2: 120x34, y=60..94 (alt=94, merkez=77). button1: 120x28, x=40'ta.
+# Izgara KAPALI → hizalama YALNIZ snapline'dan gelebilir.
+# button1'i y=100'den y=62'ye YUKARI sürükle (dy=-38):
+#   ara konum y=62: üst -2 / alt +4 / merkez +1 — ÜÇÜ de eşik içinde
+#   (v8.8'de "en yakın" = merkez kazanırdı → eşitsizlik hissi).
+# YÖN = YUKARI → ÜST kenar kazanır → dy=-2 → button1.y = 60 (button2 üstüyle).
+add Button 40 100
+add Button 240 60
+set button2 Height 34
+snap off
+wait 30
+dragsnap button1 0 -38 /tmp/v89_up.bmp
+wait 25
+objsize button1 /tmp/v89_sizes_up.txt
+objsize button2 /tmp/v89_sizes_up.txt
+save /tmp/v89_up.imgod
+quit
