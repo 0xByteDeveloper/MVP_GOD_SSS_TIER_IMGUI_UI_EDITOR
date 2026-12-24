@@ -56,6 +56,30 @@ static int s_origX, s_origY, s_origW, s_origH;            // boyutlandırma baş
 static bool s_formDrag = false;            // form tutamacı sürükleme
 static int  s_formHandle = -1;
 
+// ---------------------------------------------------------------------------
+//  v7.9 — ALT-TAB IŞINLANMA DÜZELTMESİ
+//  Kullanıcı senaryosu: "nesneye tıklayıp seçtim → alt-tab ile başka pencereye
+//  geçtim → geri dönüp bir yere tıkladım → seçili nesne TIKLADIĞIM YERE TAŞINMIŞ"
+//  Kök neden: tık anında s_dragBody silahlanır ve yalnız WM_LBUTTONUP (IsMouseReleased)
+//  ile silahı düşer. Alt-tab anında tuş basılıysa / pencere DIŞINDA bırakılırsa
+//  bırakma olayı İMZA'ya (editör penceresine) ULAŞMAZ → s_dragBody + ESKİ
+//  s_dragStart hayatta kalır. Odak dönüp kullanıcı tıklayınca tuş yeniden
+//  'basılı' olur → dev delta = (tıklanan nokta - eski sürükleme başlangıcı) →
+//  seçili nesne tıklanan yere IŞINLANIR.
+//  Çözüm (üç katman):
+//   1) WM_KILLFOCUS (editor_main.cpp) → CancelDrag() — mesaj zamanında temizlik
+//   2) Aşağıdaki kare güvenliği — bırakma olayı kaçtıysa (tuş basılı değilse) iptal
+//   3) Sürükleme devamı yalnız GEÇERLİ fare konumunda (pencere dışı = geçersiz)
+void CancelDrag() {
+    s_dragBody = false;
+    s_dragHandle = -1;
+    s_formDrag = false;
+    s_formHandle = -1;
+    s_band = false;
+    s_dragRoots.clear();
+    s_dragOrig.clear();
+}
+
 // bu karede taranabilir yüzeyler (GERÇEK çizim konumları)
 // 6. TUR: cclip — çizildiği andaki KLİP dikdörtgeni (konteyner içi çocuklar
 // konteyner yüzeyine kırpılır). Tamamen kırpılan çocuk TIKLANAMAZ (WinForms
@@ -868,6 +892,7 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     Model& m = g_model;
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 mp = io.MousePos;
+    bool mpOk = ImGui::IsMousePosValid(&io.MousePos);   // v7.9: fare pencere DIŞINDAysa konum geçersizdir — sürükleme uygulanmaz
 
     // ================= 1) canvas zemin penceresi ============================
     {
@@ -1108,6 +1133,13 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         if (s_dragHandle >= 0) s_dragHandle = -1;
         s_formDrag = false;
         s_formHandle = -1;
+    } else if (!ImGui::IsMouseDown(0) && (s_dragBody || s_dragHandle >= 0 || s_formDrag || s_band)) {
+        // v7.9 — KAÇIRILAN BIRAKMA güvenliği (katman 2): sol tuş bu karede
+        // basılı DEĞİL ama bırakma olayı da YOK → WM_LBUTTONUP kaçtı (alt-tab
+        // anında bırakma / pencere dışında bırakma). Silahlanmış state'i
+        // ANINDA iptal et — yoksa dönüşteki ilk tık ESKİ s_dragStart ile
+        // seçili nesneyi tıklanan yere taşır (kullanıcı hatası değil!).
+        CancelDrag();
     }
 
     // tutamaç üzerinde imleç + tık yakalama (yalnız TİPİN BOYUTLANABİLDİĞİ kenarlar)
@@ -1139,11 +1171,11 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         }
     }
     // sürükleme devamı
-    if (s_dragHandle >= 0 && ImGui::IsMouseDown(0) && primary) {
+    if (s_dragHandle >= 0 && mpOk && ImGui::IsMouseDown(0) && primary) {
         ImGui::SetMouseCursor(CursorOfHandle(s_dragHandle));
         ApplyHandle(primary, s_dragHandle, ImVec2(mp.x - s_dragStart.x, mp.y - s_dragStart.y));
     }
-    if (s_formDrag && ImGui::IsMouseDown(0) && s_formHandle >= 0) {
+    if (s_formDrag && mpOk && ImGui::IsMouseDown(0) && s_formHandle >= 0) {
         ImGui::SetMouseCursor(CursorOfHandle(s_formHandle));
         ApplyFormHandle(m, s_formHandle, ImVec2(mp.x - s_dragStart.x, mp.y - s_dragStart.y));
     }
@@ -1236,8 +1268,8 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         }
     }
 
-    // --- (e) grup taşıma devamı ---
-    if (s_dragBody && ImGui::IsMouseDown(0)) {
+    // --- (e) grup taşıma devamı (v7.9: yalnız GEÇERLİ fare konumunda — katman 3) ---
+    if (s_dragBody && mpOk && ImGui::IsMouseDown(0)) {
         ImVec2 d(mp.x - s_dragStart.x, mp.y - s_dragStart.y);
         for (auto& kv : s_dragOrig) {
             Ctrl* c = kv.first;

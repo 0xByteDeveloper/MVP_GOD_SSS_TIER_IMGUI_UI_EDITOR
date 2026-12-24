@@ -81,6 +81,16 @@ tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2/v7.3) +
 ```
 
 ## Sürüm notları
+- v7.9: **F9 = Panel VAR ↔ YOK ÇALIŞMA ANINDA** (kullanıcı: "çifte özellik — F9'a
+  basınca panel yok gibi olsun, tekrar basınca panel var") — YALNIZ DLL üretiminde:
+  VAR'dayken F9 → formlar OYUN penceresinden KOPAR (bağımsız pencere, dışarı taşınabilir);
+  YOK'ken F9 → konak bulunup formlar YENİDEN konağa bağlanır + içine çekilir (kelepçe geri).
+  `imod_mode()` export'u F9 ile aynı işi yapar. dllmain.cpp fw=8 göçü: eski DLL projeleri
+  ilk senkronda otomatik F9'lu dllmain.cpp'e yükseltilir.
+  **ALT-TAB IŞINLANMA DÜZELTMESİ** (kullanıcı: "nesneyi seçtim, alt-tab ile gezindim,
+  dönüp tıklayınca seçili nesne tıkladığım yere taşınmış") — kaçan WM_LBUTTONUP'a
+  üç katman koruma: WM_KILLFOCUS → canvas::CancelDrag(), kare güvenliği (tuş basılı
+  değilse sürükleme iptal), sürükleme yalnız geçerli fare konumunda uygulanır.
 - v7.5: **PANEL ANLAMI DÜZELTİLDİ** (kullanıcı: "panel olayını yanlış anlamışsın") —
   **Panel: VAR** = 'IMOD — Uygulama' konak penceresi VAR (formlar panel içinde yüzer),
   **Panel: YOK** = çerçeve YOK: form KENDİ çerçevesiz (WS_POPUP) penceresiyle
@@ -100,6 +110,31 @@ tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2/v7.3) +
 - v7.1: otomatik senkron + çift tık → işleyiciye git + gövde koruma
 - v7: proje oluşturucu + geçmiş + imgui_sdk referans modu
 - v6: TextBox dikey boyut, groupbox reparent/kırpma, etiket gizleme (önceki README'ler zip içinde)
+
+## v7.9 — F9 İLE PANEL VAR/YOK ÇALIŞMA ANINDA + ALT-TAB DÜZELTMESİ
+
+1. **F9 hotkey — DLL'de yalnız ("çifte özellik")**
+   - Araç çubuğundaki **Panel: VAR/YOK** düğmesi artık yalnız BAŞLANGIÇ modunu belirler;
+     üretilen DLL'de oyun oynanırken **F9** ile iki mod arasında ANINDA geçilir.
+   - **VAR → YOK**: tüm canlı form pencereleri konağından (oyun penceresi) KOPAR —
+     `GWLP_HWNDPARENT=0` + `WS_EX_APPWINDOW` (görev çubuğu düğmesi geri) +
+     `WS_SYSMENU|WS_MINIMIZEBOX`; pencere oyun penceresinin DIŞINA taşınabilir.
+   - **YOK → VAR**: konak araması anında tetiklenir; bulunanca formlar KONAĞA
+     bağlanır (owned, `WS_EX_APPWINDOW` temizlenir) ve istemci alanının İÇİNE
+     çekilir — WM_MOVING/WM_SIZING/WM_WINDOWPOSCHANGING kelepçesi yeniden aktif.
+   - `GetAsyncKeyState` kenar tetiklemeli (basılı tutunca tekrarlamaz); formlar
+     INSERT ile gizliyken de çalışır (render döngüsünün erken çıkışından ÖNCE okunur).
+   - Elle kontrol: `imod_mode()` (GetProcAddress) — F9 ile aynı iş.
+   - EXE üretimi bu koddan ETKİLENMEZ (yalnız dllmain.cpp şablonunda vardır).
+2. **Editör: alt-tab sonrası "seçili nesne tıkladığım yere ışınlanıyor" düzeltmesi**
+   - Kök neden: tık anında silahlanan `s_dragBody`/`s_dragStart` yalnız
+     `WM_LBUTTONUP` ile silahı düşer; alt-tab anında tuş basılıysa veya pencere
+     DIŞINDA bırakılırsa bırakma olayı editöre ULAŞMAZ → odak dönüp tıklanınca
+     eski `s_dragStart` ile dev delta üretilir → seçili nesne tıklanan yere taşınır.
+   - Üç katman: (1) `WM_KILLFOCUS` → `canvas::CancelDrag()` (mesaj zamanında),
+     (2) kare güvenliği — tuş basılı değilse ve bırakma olayı yoksa iptal,
+     (3) sürükleme yalnız GEÇERLİ fare konumunda uygulanır (`IsMousePosValid`).
+   - Selftest kancaları: `mousedown`/`mouseup`/`killfocus`/`setfocus`.
 
 ## v7.2 — KULLANICI HATA BİLDİRİMLERİNE KÖKLÜ ÇÖZÜM
 

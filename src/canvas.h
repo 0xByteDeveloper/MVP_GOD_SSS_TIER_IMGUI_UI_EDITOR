@@ -32,6 +32,12 @@ void Select(Ctrl* c, bool additive = false);
 void SelectForm();
 void ClickSelectUnder(ImVec2 pt, bool additive);   // pt: ekran koordinatı — üstteki nesneyi seçer
 
+// v7.9 — tüm sürükleme/boyutlandırma/rubber-band state'ini ANINDA iptal et.
+// WM_KILLFOCUS (alt-tab) anında editor_main.cpp'ten çağrılır: bırakma olayı
+// (WM_LBUTTONUP) kaçarsa silahlı kalan s_dragBody, dönüşteki ilk tıkla seçili
+// nesneyi tıklanan yere IŞINLAMASIN.
+void CancelDrag();
+
 // seçili nesnenin form-göreli konumu (ebeveyn zinciri toplanır)
 ImVec2 CtrlAbsPos(const Ctrl* c);
 

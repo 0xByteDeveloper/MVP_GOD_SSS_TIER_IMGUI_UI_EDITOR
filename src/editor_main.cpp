@@ -233,6 +233,15 @@ static LRESULT WINAPI WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         s_rw11 = LOWORD(l); s_rh11 = HIWORD(l);
         s_rw10 = LOWORD(l); s_rh10 = HIWORD(l);
         return 0;
+    case WM_KILLFOCUS:
+        // v7.9 — ALT-TAB IŞINLANMA DÜZELTMESİ ("alt-tab sonrası seçili nesne
+        // tıkladığım yere taşınıyor"): ImGui kendi mouse state'ini odak kaybında
+        // temizler, ama canvas'ın sürükleme state'i (s_dragBody/s_dragStart)
+        // bırakma OLAYI gelmedikçe silahlı kalıyordu → odak dönüp tıklanınca
+        // ESKİ s_dragStart ile dev delta üretip seçili nesneyi taşıyordu.
+        // Odak kaybolunca editör sürükleme state'ini ANINDA iptal et.
+        canvas::CancelDrag();
+        break;
     case WM_SYSCOMMAND:
         if ((w & 0xfff0) == SC_KEYMENU) return 0;
         break;

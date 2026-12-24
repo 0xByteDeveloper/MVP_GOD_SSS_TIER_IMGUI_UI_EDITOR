@@ -33,8 +33,12 @@ if [ -f tests/test_v74_logic.cpp ]; then
 fi
 if [ -f tests/test_v76_matrix.cpp ]; then
     echo "== v7.6 matris testleri =="
-    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v76m tests/test_v76_matrix.cpp $SRC $IMG
-    /tmp/test_v76m | tail -30
+    # argüman = backend indeksi (0=DX11 .. 4=OpenGL3) — argümansız segfault ediyordu (v7.9 düzeltmesi)
+    for B in 0 1 2 4; do
+        g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v76m tests/test_v76_matrix.cpp $SRC $IMG
+        /tmp/test_v76m $B | tail -5
+        [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+    done
 fi
 if [ -f tests/test_v77_logic.cpp ]; then
     echo "== v7.7 mantık testleri (EXE/DLL + kapanış çöküşü) =="
@@ -45,4 +49,9 @@ if [ -f tests/test_v78_logic.cpp ]; then
     echo "== v7.8 mantık testleri (DLL + Panel: VAR = oyun penceresi içi) =="
     g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v78 tests/test_v78_logic.cpp $SRC $IMG
     /tmp/test_v78
+fi
+if [ -f tests/test_v79_logic.cpp ]; then
+    echo "== v7.9 mantık testleri (F9 Panel VAR/YOK + alt-tab düzeltmesi) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v79 tests/test_v79_logic.cpp $SRC $IMG
+    /tmp/test_v79
 fi

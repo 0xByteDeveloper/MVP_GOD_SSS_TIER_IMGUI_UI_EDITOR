@@ -2930,10 +2930,16 @@ static const char* kMainDll = R"MAINDLL(// dllmain.cpp — IMGUI_GOD_SSSTIER ür
 //   * INSERT tuşu: tüm formları gizle / geri aç. Tüm formlar kapalı olsa bile
 //     iş parçacığı BEKLER — enjekte edilen işlem ASLA kapatılmaz
 //     (ExitProcess ÇAĞRILMAZ).
+//   * F9 tuşu (v7.9): Panel VAR ↔ YOK ÇALIŞMA ANINDA geçiş — "çifte özellik":
+//     VAR'dayken bas → formlar KONAKTAN KOPAR (panel yok gibi bağımsız pencere,
+//     oyun penceresinin DIŞINA taşınabilir); YOK'ken bas → konak bulunup
+//     formlar YENİDEN konağa bağlanır + içine çekilir (kelepçe geri gelir).
+//     Bu kod yalnız DLL şablonunda vardır → özellik SADECE DLL'lerde var.
 //   * Dışa açılan işlevler (GetProcAddress ile):
 //       imod_start()  → menüyü (yeniden) başlat
 //       imod_stop()   → menüyü tamamen durdur (pencereler + cihaz temizlenir)
 //       imod_toggle() → INSERT tuşuyla aynı iş
+//       imod_mode()   → F9 tuşuyla aynı iş (v7.9): Panel VAR ↔ YOK geçişi
 //   * Fontlar DLL'İN YANINDAKİ fonts/ klasöründe aranır (DLL ile birlikte
 //     taşıyın — konağın çalışma klasörü önemsizdir).
 //   * DLL üretimi hep DirectX 11 kullanır: KENDİ cihazı/pencereleri olduğu
@@ -2958,6 +2964,7 @@ extern LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 static volatile LONG g_threadUp = 0;     // render iş parçacığı çalışıyor mu
 static volatile LONG g_quit = 0;         // iş parçacığına çıkış sinyali
 static volatile LONG g_toggleReq = 0;    // imod_toggle() isteği (thread'de uygulanır)
+static volatile LONG g_modeReq = 0;      // v7.9: F9/imod_mode() isteği (thread'de uygulanır)
 static volatile LONG g_dllMainDone = 0;  // DllMain bitti mi (loader-kilit güvenli başlangıç)
 
 // ---- paylaşılan D3D11 cihazı (form pencerelerinin takas zincirleri üstünde) --
@@ -3317,6 +3324,7 @@ static DWORD WINAPI RenderThread(LPVOID) {
 
     DWORD tPrev = GetTickCount();
     bool insPrev = false;
+    bool f9Prev   = false;   // v7.9: F9 kenar tetikleme (Panel VAR/YOK geçişi)
     while (!g_quit) {
         MSG msg;
         while (PeekMessage(&msg, nullptr, 0U, 0U, PM_REMOVE)) {
@@ -3332,6 +3340,39 @@ static DWORD WINAPI RenderThread(LPVOID) {
         if (wantToggle) {
             if (app.AnyVisible()) { for (auto* f : app.Forms) f->Hide(); }
             else __STARTVAR__.Show();       // menüyü geri aç (açılış formu)
+        }
+        // v7.9 — F9: Panel VAR/YOK ÇALIŞMA ANINDA geçiş (imod_mode() isteği de
+        // burada uygulanır). INSERT menüyü GİZLER; F9 pencere MİMARİSİNİ değiştirir.
+        // Formlar kapalıyken de çalışır (aşağıdaki AnyVisible çıkışı ÖNCESİNE konur).
+        bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+        bool wantMode = (f9 && !f9Prev) || InterlockedExchange(&g_modeReq, 0) != 0;
+        f9Prev = f9;
+        if (wantMode) {
+            g_ownWin = !g_ownWin;
+            if (g_ownWin) {
+                // ---- Panel: VAR → YOK — formları KONAKTAN KOPAR -------------
+                // (owned → bağımsız; görev çubuğu düğmesi geri gelir; pencere
+                // oyun penceresinin DIŞINA taşınabilir artık)
+                for (auto* hh : g_hosts) {
+                    if (!hh->hwnd || !IsWindow(hh->hwnd)) continue;
+                    SetWindowLongPtrW(hh->hwnd, GWLP_HWNDPARENT, 0);            // sahipsiz
+                    LONG_PTR ex = GetWindowLongPtrW(hh->hwnd, GWL_EXSTYLE);
+                    SetWindowLongPtrW(hh->hwnd, GWL_EXSTYLE, ex | WS_EX_APPWINDOW);  // görev çubuğu
+                    LONG_PTR st = GetWindowLongPtrW(hh->hwnd, GWL_STYLE);
+                    SetWindowLongPtrW(hh->hwnd, GWL_STYLE, st | WS_SYSMENU | WS_MINIMIZEBOX);
+                    SetWindowPos(hh->hwnd, nullptr, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                }
+                g_hostWnd = nullptr;                   // konak izlemeyi bırak
+                g_hostOrigin.x = g_hostOrigin.y = -1;
+            } else {
+                // ---- Panel: YOK → VAR — konak aramasını HEMEN tetikle -------
+                // (aşağıdaki izleme bloğu bulunca owned yapar + içine çeker;
+                // 250 ms arama zamanlayıcısını sıfırla → anında dener)
+                g_hostWnd = nullptr;
+                g_hostOrigin.x = g_hostOrigin.y = -1;
+                g_hostTryT = 0;
+            }
         }
         if (!app.AnyVisible()) {
             // tüm formlar kapalı → pencereleri gizle ve INSERT'i bekle;
@@ -3359,6 +3400,9 @@ static DWORD WINAPI RenderThread(LPVOID) {
                     for (auto* hh : g_hosts) {
                         if (!hh->hwnd || !IsWindow(hh->hwnd)) continue;
                         SetWindowLongPtrW(hh->hwnd, GWLP_HWNDPARENT, (LONG_PTR)g_hostWnd);
+                        LONG_PTR ex2 = GetWindowLongPtrW(hh->hwnd, GWL_EXSTYLE);
+                        if (ex2 & WS_EX_APPWINDOW)          // v7.9: owned pencere görev
+                            SetWindowLongPtrW(hh->hwnd, GWL_EXSTYLE, ex2 & ~WS_EX_APPWINDOW);   // çubuğuna DÜŞMEZ
                         LONG_PTR hex = GetWindowLongPtrW(g_hostWnd, GWL_EXSTYLE);
                         if (hex & WS_EX_TOPMOST)          // konak her zaman üstteyse form de
                             SetWindowPos(hh->hwnd, HWND_TOPMOST, 0, 0, 0, 0,
@@ -3447,6 +3491,11 @@ extern "C" __declspec(dllexport) void WINAPI imod_stop() { InterlockedExchange(&
 extern "C" __declspec(dllexport) void WINAPI imod_toggle() {
     if (!g_threadUp) { imod_start(); return; }       // kapalıysa başlat
     InterlockedExchange(&g_toggleReq, 1);            // açıksa thread içinde tersle
+}
+extern "C" __declspec(dllexport) void WINAPI imod_mode() {
+    // v7.9: Panel VAR ↔ YOK çalışma anında geçiş — F9 tuşuyla AYNI iş
+    if (!g_threadUp) { imod_start(); return; }       // kapalıysa başlat (mod = başlangıç)
+    InterlockedExchange(&g_modeReq, 1);              // açıksa thread içinde tersle
 }
 
 // ---- DLL giriş noktası --------------------------------------------------------
@@ -3936,9 +3985,9 @@ bool EmitProject(const std::string& folder) {
         sig += " theme=" + std::to_string(g_settings.themeId);
         sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
         sig += " vs=" + std::to_string(g_settings.vsYear);
-        sig += " fw=7";   // v7.8 çerçeve sürümü — DLL'de Panel: VAR = formlar KONAĞIN
-                             // (oyun) penceresi İÇİNDE hapsolur (dışarı ÇIKAMAZ).
-                             // fw farklıysa ana dosya yenilenir.
+        sig += " fw=8";   // v7.9 çerçeve sürümü — F9/imod_mode(): Panel VAR/YOK
+                             // ÇALIŞMA ANINDA geçiş (yalnız DLL). fw farklıysa ana
+                             // dosya yenilenir (eski dllmain.cpp'ler otomatik F9 alır).
         sig += " panel=" + std::string(forms::PanelApp() ? "1" : "0");
         sig += " kind=" + std::string(forms::ProjectDll() ? "dll" : "exe");   // v7.7
         sig += " startup=" + std::string(forms::At((size_t)startIdx) ? forms::At((size_t)startIdx)->name : "Form1");
@@ -4076,7 +4125,10 @@ bool EmitProject(const std::string& folder) {
             rd += "       CIKAMAZ, oyun penceresiyle birlikte hareket eder (ek panel yok)\n";
             rd += "  * INSERT tusu: menuyu gizle / geri ac (tumu kapaliyken thread bekler;\n";
             rd += "    enjekte edilen islem ASLA kapatilmaz - ExitProcess cagrilamaz)\n";
-            rd += "  * Elle kontrol (GetProcAddress): imod_start() / imod_stop() / imod_toggle()\n";
+            rd += "  * F9 tusu (v7.9): Panel VAR <-> YOK calisma aninda gecis —\n";
+            rd += "    VAR'da formlar konaktan KOPAR (bagimsiz pencere), YOK'ta konaga\n";
+            rd += "    YENIDEN baglanir + icine cekilir (kelepce geri gelir)\n";
+            rd += "  * Elle kontrol (GetProcAddress): imod_start() / imod_stop() / imod_toggle() / imod_mode()\n";
             rd += "  * fonts/ klasorunu DLL'IN YANINA kopyalayin (fontlar DLL'in klasorunde aranir)\n";
             rd += "  * DLL uretimi hep DirectX 11 kullanir (kendi cihazi - konagin motoru onemsiz)\n\n";
         } else {

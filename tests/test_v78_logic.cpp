@@ -2,7 +2,7 @@
 // (oyun) penceresinin İÇİNDE hapsolur (64bit_game.exe sınırının DIŞINA ÇIKAMAZ;
 // EK panel penceresi YOKTUR). Panel: YOK → v7.7 davranışı (bağımsız pencere).
 //  1) DLL + Panel:VAR: dllmain.cpp içinde konak bulma + 3 kelepçe mesajı +
-//     owned pencere + takip; README metni; imza panel=1 kind=dll fw=7
+//     owned pencere + takip; README metni; imza panel=1 kind=dll fw=8
 //  2) DLL + Panel:YOK: g_ownWin=true; dosya YENİLENİR (panel anahtarı imzada)
 //  3) EXE + Panel:VAR regresyonu: main.cpp konak pencere yolu değişmedi
 //  4) v7.7 kapanış sırası (çöküş düzeltmesi) DLL şablonunda KORUNDU
@@ -90,7 +90,7 @@ int main() {
     ck("konak ölünce ölü pencere girdisi temizlenir", Has(dm, "g_hosts.erase(g_hosts.begin() + hi);"));
     ck("README: ek panel penceresi YOKTUR", Has(JoinPathA(pd, "README.md"), "ek panel penceresi YOKTUR (v7.8)"));
     ck("README: Panel:VAR = oyun penceresinin içinde", Has(JoinPathA(pd, "README.md"), "KONA\304\236IN (oyun) penceresi \304\260\303\207\304\260NDE y\303\274zer"));
-    ck("imza: fw=7 (v7.8 şablonu)", Has(dm, "fw=7"));
+    ck("imza: fw=8 (v7.8 şablonu)", Has(dm, "fw=8"));
     ck("imza: panel=1 kind=dll", Has(dm, "panel=1 kind=dll"));
     // v7.8: DLL'de formlar HER ZAMAN kendi penceresi stilinde (pinned ImGui) —
     // panel ayarı yalnız OS penceresinin NEREDE olduğunu belirler
@@ -125,7 +125,7 @@ int main() {
     std::string mc = JoinPathA(pd, "main.cpp");
     ck("main.cpp üretildi (karşıt dosya temizliği)", FileExistsA(mc) && !FileExistsA(dm));
     ck("EXE Panel:VAR → g_ownWin = false (konak pencere yolu)", Has(mc, "static bool g_ownWin = false;"));
-    ck("imza: kind=exe fw=7", Has(mc, "kind=exe") && Has(mc, "fw=7"));
+    ck("imza: kind=exe fw=8", Has(mc, "kind=exe") && Has(mc, "fw=8"));
     ck("Form1.cpp (EXE+VAR): YÜZEN stil (pinned SetNextWindowPos YOK)",
        !Has(JoinPathA(pd, "Form1.cpp"), "ImGui::SetNextWindowPos(ImVec2(0, 0));"));
 
