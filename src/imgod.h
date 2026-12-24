@@ -62,7 +62,9 @@ std::string EscIdent(const std::string& s);     // [A-Za-z0-9_] dışını _ yap
 //  Uygulama çapında durum
 // ---------------------------------------------------------------------------
 enum class EditorBackend {
-    DX11 = 0, DX9 = 1, DX10 = 2, DX12 = 3, OPENGL3 = 4
+    DX11 = 0, DX9 = 1, DX10 = 2, DX12 = 3, OPENGL3 = 4,
+    DX8 = 5    // v8.4: yalnız "Proje: DLL" üretiminde geçerli (Metin2 = D3D8 oyunu);
+               //      EXE üretiminde seçilirse DX11'e düşer (EXE şablonu yok)
 };
 const char* BackendNameA(EditorBackend b);      // "DirectX 11" ...
 const char* BackendIdA(EditorBackend b);        // "dx11"/"dx9"/"dx10"/"dx12"/"opengl3"

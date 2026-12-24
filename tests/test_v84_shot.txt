@@ -1,0 +1,17 @@
+# test_v84_shot.txt — v8.4 TESLİM ekran görüntüsü senaryosu
+# Derleme Merkezi'ni DLL mega ile aç: 20 iş listesi + klasör bilgi satırı
+# + Release\dx8..dx12 / Debug\dx8..dx12 çıktıları panelde görünsün.
+
+projcreate V84Bilgi 2019 0
+wait 8
+
+projectdll 1
+wait 30
+
+# mega başlat + biraz ilerlesin (panel: iş listesi + çıktı yolları dolu olsun)
+buildset 1 1 5
+buildopen
+buildmega
+buildwait 9000
+buildstate
+wait 9000

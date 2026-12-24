@@ -1,0 +1,25 @@
+# test_v84_mega.txt — v8.4 MEGA KLASÖR YAPISI e2e (sahte MSBuild ile)
+# Kullanıcı tanımı: "Mega: Release\dx8\Ad.dll, Release\dx9\... Release\dx12\;
+#  aynısı Debug için; hem Debug hem Release derlenecek"
+# Akış: DLL projesi kur → MEGA (20 iş) → bekle → sonuç tablosu → DX geri dönüşü
+
+# ---- 0) proje: V84Mega (VS2019, DX11 başlangıç) ----
+projcreate V84Mega 2019 0
+wait 8
+
+# ---- 1) DLL hedefine geç (senkron oturup vcxproj/dllmain güncellensin) ----
+projectdll 1
+wait 30
+
+# ---- 2) MEGA DERLE: dx8..dx12 × Release/Debug × x86/x64 = 20 iş ----
+buildset 1 1 0
+buildmega
+buildwait 9000
+buildstate
+buildresults v84_megadll.txt
+wait 10
+
+# ---- 3) mega bitince kullanıcının DX'ine dön ----
+builddx
+wait 5
+quit

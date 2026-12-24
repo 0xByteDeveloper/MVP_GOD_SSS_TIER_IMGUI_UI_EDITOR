@@ -5,7 +5,7 @@
 //  2) F9 okuması render döngüsünün ERKEN ÇIKIŞINDAN (tüm formlar gizliyken)
 //     ÖNCEDEDİR → INSERT ile gizliyken de mod değişir
 //  3) EXE regresyonu: main.cpp'te F9 YOKTUR ("dll'ler için sadece")
-//  4) fw göçü: v7.8 dllmain.cpp (fw=7) senkronda otomatik fw=8 + F9'a yükselir
+//  4) fw göçü: v7.8 dllmain.cpp (fw=7) senkronda otomatik fw=12 + F9'a yükselir
 //  5) Editör alt-tab ışınlanma düzeltmesi (kaynak düzeyi):
 //     canvas::CancelDrag + WM_KILLFOCUS bağlantısı + kare güvenliği +
 //     geçerli fare konumu koruması + selftest kancaları
@@ -102,7 +102,7 @@ int main() {
         size_t b = t.find("if (!app.AnyVisible()) {");
         ck("F9, erken çıkıştan ÖNCE okunur (gizliyken de geçer)", a != std::string::npos && b != std::string::npos && a < b);
     }
-    ck("imza: fw=8 (v7.9 çerçevesi)", Has(dm, "fw=8"));
+    ck("imza: fw=14 (güncel çerçeve)", Has(dm, "fw=14"));
     ck("README: F9 belgeli", Has(JoinPathA(pd, "README.md"), "F9 tusu (v7.9)"));
     ck("README: imod_mode() belgeli", Has(JoinPathA(pd, "README.md"), "imod_mode()"));
 
@@ -111,7 +111,7 @@ int main() {
     if (!Sync()) return 1;
     ck("başlangıç modu: Panel:YOK → g_ownWin = true", Has(dm, "static bool g_ownWin = true;"));
     ck("F9 kodu YOK modunda da VAR (başlangıç ne olursa)", Has(dm, "GetAsyncKeyState(VK_F9)"));
-    ck("imza: panel=0 kind=dll fw=8", Has(dm, "panel=0") && Has(dm, "kind=dll") && Has(dm, "fw=8"));
+    ck("imza: panel=0 kind=dll fw=14", Has(dm, "panel=0") && Has(dm, "kind=dll") && Has(dm, "fw=14"));
 
     printf("== 3) EXE regresyonu — F9 YOKTUR (\"dll'ler için sadece\") ==\n");
     forms::SetProjectDll(false);
@@ -121,7 +121,7 @@ int main() {
     ck("main.cpp üretildi (dllmain.cpp temizlendi)", FileExistsA(mc) && !FileExistsA(dm));
     ck("EXE main.cpp'te F9 YOK", !Has(mc, "VK_F9"));
     ck("EXE main.cpp'te imod_mode YOK", !Has(mc, "imod_mode"));
-    ck("EXE imzası da fw=8 (yeni çerçeve)", Has(mc, "fw=8"));
+    ck("EXE imzası da fw=14 (güncel çerçeve)", Has(mc, "fw=14"));
 
     printf("== 4) fw göçü — v7.8 dllmain.cpp (fw=7) otomatik F9'a yükselir ==\n");
     forms::SetProjectDll(true);
@@ -130,14 +130,14 @@ int main() {
     {
         // eski (v7.8) dosya taklidi: fw=7 imzalı — senkron yenilemeli
         std::string cur = Slurp(dm);
-        size_t sp = cur.find("fw=8");
-        if (sp == std::string::npos) { ck("fw=8 imza bulundu (değiştirmek için)", false); return 1; }
+        size_t sp = cur.find("fw=14");
+        if (sp == std::string::npos) { ck("fw=12 imza bulundu (değiştirmek için)", false); return 1; }
         std::string old = cur;
         old.replace(sp, 4, "fw=7");
         WriteFileTextA(dm, old);
     }
     if (!Sync()) return 1;
-    ck("fw=7 → fw=8: dosya YENİLENDİ (F9 geldi)", Has(dm, "fw=8") && Has(dm, "GetAsyncKeyState(VK_F9)"));
+    ck("eski fw → fw=14: dosya YENİLENDİ (F9 geldi)", Has(dm, "fw=14") && Has(dm, "GetAsyncKeyState(VK_F9)"));
 
     printf("== 5) Editör: alt-tab ışınlanma düzeltmesi (kaynak düzeyi) ==\n");
     std::string csrc = "src/canvas.cpp", hsrc = "src/canvas.h", esrc = "src/editor_main.cpp", usrc = "src/ui_editor.cpp";

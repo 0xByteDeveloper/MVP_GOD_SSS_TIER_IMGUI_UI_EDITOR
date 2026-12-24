@@ -3,7 +3,7 @@
 # test_v71_sync.cpp + test_v7_logic.cpp + yeni v7.2 kontrolleri
 set -e
 cd "$(dirname "$0")/.."
-SRC="src/imgod.cpp src/json.cpp src/catalog.cpp src/model.cpp src/forms.cpp src/theme.cpp src/vsint.cpp src/sdkint.cpp src/projmgr.cpp src/codegen.cpp src/objstyle.cpp"
+SRC="src/imgod.cpp src/json.cpp src/catalog.cpp src/model.cpp src/forms.cpp src/theme.cpp src/vsint.cpp src/sdkint.cpp src/projmgr.cpp src/buildint.cpp src/codegen.cpp src/objstyle.cpp"
 IMG="imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp imgui/imgui_widgets.cpp"
 
 echo "== v7.1 senkron mantık testleri =="
@@ -55,3 +55,32 @@ if [ -f tests/test_v79_logic.cpp ]; then
     g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v79 tests/test_v79_logic.cpp $SRC $IMG
     /tmp/test_v79
 fi
+
+if [ -f tests/test_v84_logic.cpp ]; then
+    echo "== v8.4 mantık testleri (MEGA klasörleri + backend başlı DLL üretimi) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v84 tests/test_v84_logic.cpp $SRC $IMG
+    /tmp/test_v84 | tail -8
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
+
+if [ -f tests/test_v85_logic.cpp ]; then
+    echo "== v8.5 mantık testleri (sahne çöküş düzeltmesi) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v85 tests/test_v85_logic.cpp $SRC $IMG
+    /tmp/test_v85 | tail -6
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
+
+if [ -f tests/test_v86_logic.cpp ]; then
+    echo "== v8.6 mantık testleri (ÇÖKÜŞ ADLİ BİLİMİ + exe-desen bulucu) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v86 tests/test_v86_logic.cpp $SRC $IMG
+    /tmp/test_v86
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
+
+if [ -f tests/test_v87_logic.cpp ]; then
+    echo "== v8.7 mantık testleri (UnlockRect ABI kök-neden düzeltmesi) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v87 tests/test_v87_logic.cpp $SRC $IMG
+    /tmp/test_v87 | tail -45
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
+echo "OK: tum mantik testleri tamam"

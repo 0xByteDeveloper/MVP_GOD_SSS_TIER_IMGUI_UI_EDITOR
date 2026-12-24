@@ -1,0 +1,11 @@
+# test_v82_fail.txt — v8.2 Derleme Merkezi BAŞARISIZ derleme senaryosu
+# Ortam: IMOD_FAKE_MSBUILD=fakefail.cmd (exit 1, hata çıktısı)
+projcreate V82Fail 2019 0
+wait 5
+buildset 0 0 0
+buildone
+buildwait 900
+buildstate
+buildresults v82_fail.txt
+wait 5
+quit

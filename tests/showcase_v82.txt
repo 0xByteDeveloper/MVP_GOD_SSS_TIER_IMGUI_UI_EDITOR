@@ -1,0 +1,12 @@
+# showcase_v82.txt — Derleme Merkezi vitrin koşusu (ffmpeg x11grab ile çekim)
+# EXE projesi + MEGA (20 iş, tamamı OK) + panel açık kalır
+projcreate V82Vitrin 2019 0
+wait 5
+buildset 0 0 0
+buildmega
+buildwait 3000
+buildstate
+wait 30
+buildopen
+wait 5000
+quit

@@ -14,6 +14,7 @@
 #include "codegen.h"
 #include "sdkint.h"
 #include "projmgr.h"
+#include "buildint.h"     // v8.2: Derleme Merkezi (MSBuild + kuyruk)
 #include "canvas.h"
 #include <windows.h>
 #include <commdlg.h>
@@ -32,9 +33,43 @@ static bool s_genDialog = false;             // üretim diyaloğu açık
 static bool s_aboutOpen = false;
 static bool s_newProjOpen = false;      // v7: yeni proje diyaloğu (menüden, editörde)
 static bool s_projectsOpen = false;     // v7: "Projelerim" geçmiş diyaloğu
+// ---- v8.2: DERLEME MERKEZİ (Derle/Toplu/Mega — MSBuild) ----
+static bool s_buildOpen = false;        // Derleme Merkezi penceresi açık mı
+static int  s_buildBit = 0;             // 0 = x64, 1 = x86 (32-bit)
+static int  s_buildCfg = 0;             // 0 = Release, 1 = Debug
+static int  s_buildRestoreBackend = -1; // mega derleme: kullanıcının DX'i (bitince geri)
+static bool s_buildWasRunning = false;  // kuyruk bitişini yakalamak için
+static std::string s_buildInfo;         // panel bilgi satırı (son eylem özeti)
 static int s_editorTheme = theme::TImGuiDark;
 static bool s_renameInit = false;      // form adlandırma popup'ı tampon bayrağı
 static bool s_popupAtFrameStart = false; // kare başında popup açık mıydı (ESC yarışı için)
+
+// ---- v8.3: DİYALOG Z-SIRASI ----
+// KULLANICI HATASI: "derleme merkezi imgui editordeki formun arkasında kalıyor
+// tıklanmıyor". KÖK NEDEN: canvas her karede TASARIM FORMUNU ImGui görüntü
+// yığınının en önüne taşıyordu (BringWindowToDisplayFront). Diyalog pencereleri
+// (Derleme Merkezi, Kod Üret, Projelerim...) daha önceki karelerde oluşturulduğu
+// için g.Windows dizisinde formun ARKASINDA kalıyordu → form diyaloğun üstüne
+// çizilir ve (ImGui hit-test önden-arkaya yapıldığı için) fare tıklamalarını
+// diyaloğun ELİNDEN ÇALIYORDU. Çözüm iki katmanlı:
+//   1) canvas: diyalog açıkken formu öne taşımayı askıya alır (AnyDialogOpen)
+//   2) ui_editor: kare sonunda AÇIK DİYALOĞU her durumda en öne geri taşır
+//      (kullanıcı forma tıklayıp odayı forma verse bile panel kaçmaz)
+// Pencere adları tek yerden — FindWindowByName aramalarıyla birebir eşleşsin.
+static const char* const kDlgBuild    = "Derleme Merkezi (v8.4)";
+static const char* const kDlgGen      = "Kod \303\234ret — Ayarlar";
+static const char* const kDlgNewProj  = "Yeni Proje Olustur (VS2019 C++)";
+static const char* const kDlgProjects = "Projelerim — Gecmis";
+static const char* const kDlgAbout    = "Hakk\304\261nda";
+// v8.3: paneldeki x64 radyo düğmesinin son çizim dikdörtgeni (buildclick testi —
+// x64 radyosu tasarım formunun KAPLADIĞI bölgededir: gerçek fare mesajı
+// panelin bu düğmesine gönderilir; tıklamanın panele ULAŞTIĞI s_buildBit
+// değişimiyle kanıtlanır — z-sırası bozukken form bu tıkı yutardı)
+static ImVec2 s_x64RadioMin(-1, -1), s_x64RadioMax(-1, -1);
+
+bool AnyDialogOpen() {
+    return s_buildOpen || s_genDialog || s_newProjOpen || s_projectsOpen || s_aboutOpen;
+}
 
 // ---- diyaloglar (comdlg — Wine altında da çalışır) ----
 std::string OpenDlg(const char* title, const char* filter, const std::string& initialDir) {
@@ -339,7 +374,7 @@ static void DrawNewProjectDialog(EditorState* es) {
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f - 330, ImGui::GetIO().DisplaySize.y * 0.5f - 240), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(660, 480), ImGuiCond_FirstUseEver);
     bool open = s_newProjOpen;
-    if (ImGui::Begin("Yeni Proje Olustur (VS2019 C++)", &open, ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin(kDlgNewProj, &open, ImGuiWindowFlags_NoCollapse)) {
         DrawNewProjectForm(es, false);
     }
     ImGui::End();
@@ -349,7 +384,7 @@ static void DrawProjectsDialog(EditorState* es) {
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f - 560, ImGui::GetIO().DisplaySize.y * 0.5f - 280), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(1120, 560), ImGuiCond_FirstUseEver);
     bool open = s_projectsOpen;
-    if (ImGui::Begin("Projelerim — Gecmis", &open, ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin(kDlgProjects, &open, ImGuiWindowFlags_NoCollapse)) {
         ImGui::TextWrapped("UI editorunden olusturulan tum projeler (%u kayit) — satira CIFT TIK = tasarimi yukle + VS'de ac + editore gec:",
                            (unsigned)projmgr::Count());
         ImGui::Separator();
@@ -681,14 +716,14 @@ void OnFormDoubleClick() {
 static void DrawGenDialog() {
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f - 320, ImGui::GetIO().DisplaySize.y * 0.5f - 200));
     ImGui::SetNextWindowSize(ImVec2(640, 400));
-    ImGui::Begin("Kod \303\234ret — Ayarlar", &s_genDialog, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::Begin(kDlgGen, &s_genDialog, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
     ImGui::TextUnformatted("D3D / Grafik S\303\274r\303\274m\303\274 (derlenecek uygulaman\304\261n motoru):");
     const char* bes[] = { "DirectX 11 (varsay\304\261lan)", "DirectX 9", "DirectX 10", "DirectX 12", "OpenGL 3" };
     ImGui::SetNextItemWidth(300);
     ImGui::Combo("##backend", &codegen::g_settings.backend, bes, IM_ARRAYSIZE(bes));
     // v7.7: hedef türü bilgisi (ara\303\247 \303\247ubu\304\237undaki "Proje: EXE/DLL" d\303\274\304\236mesi)
     ImGui::TextWrapped(forms::ProjectDll()
-        ? "\303\234retim hedefi: DLL (enjeksiyon) \342\200\224 dllmain.cpp \303\274retilir; Panel: VAR \342\200\224 formlar oyun penceresinin i\303\247inde (d\304\261\305\237ar\304\261 \303\247\304\261kamaz), Panel: YOK \342\200\224 ba\304\237\304\261ms\304\261z pencereler; INSERT ile a\303\247/kapa; F9 ile VAR/YOK an\304\261nda ge\303\247i\305\237 (her zaman DX11)"
+        ? "\303\234retim hedefi: DLL (enjeksiyon) \342\200\224 dllmain.cpp \303\274retilir; Panel: VAR \342\200\224 formlar oyun penceresinin i\303\247inde (d\304\261\305\237ar\304\261 \303\247\304\261kamaz), Panel: YOK \342\200\224 ba\304\237\304\261ms\304\261z pencereler, Panel: SCENE (v8.1) \342\200\224 formlar oyunun SAHNES\304\260NDE (lpd3d gibi: API tespiti + exe-desen cihaz bulma + EndScene kancas\304\261; D3D8/D3D9 \342\200\224 Metin2 = D3D8); INSERT a\303\247/kapa; F9 an\304\261nda ge\303\247i\305\237 (VAR/YOK/SCENE)"
         : "\303\234retim hedefi: EXE (normal uygulama) \342\200\224 main.cpp (wWinMain) \303\274retilir");
     ImGui::TextUnformatted("Tema (derlenecek uygulama ba\305\237lang\304\261\303\247 temas\304\261):");
     {
@@ -1028,6 +1063,7 @@ static void HandleShortcuts(ImGuiIO& io) {
         else if (ImGui::IsKeyPressed(ImGuiKey_P, false) && io.KeyShift) s_projectsOpen = true;
     } else {
         if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) s_genDialog = true;
+        else if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) s_buildOpen = !s_buildOpen;   // v8.2: Derleme Merkezi
         else if (ImGui::IsKeyPressed(ImGuiKey_F7, false)) {
             projmgr::ProjectEntry* ap = projmgr::ActiveProject();
             if (!ap && !projmgr::History().empty()) { projmgr::SetActive(0); ap = projmgr::ActiveProject(); }
@@ -1098,6 +1134,11 @@ static void DrainInject() {
         } else i++;
     }
 }
+// v8.2: Derleme Merkezi eylemleri (tanım aşağıda — selftest erken erişir)
+static void DoBuildOne();
+static void DoBuildToplu();
+static void DoBuildMega();
+
 // v7.2: selftest kancası — başlangıç ekranını aç/kapat (görsel doğrulama;
 // --selftest modu normalde welcome'u atlıyor, bu komut geri açar)
 static EditorState* s_selftestEs = nullptr;
@@ -1170,6 +1211,8 @@ static void SelftestStep() {
             s_status = forms::PanelApp() ? "PANEL: VAR" : "PANEL: YOK"; }
         else if (cmd == "projectdll") { int v; iss >> v; forms::SetProjectDll(v != 0);
             s_status = forms::ProjectDll() ? "PROJE: DLL" : "PROJE: EXE"; }
+        else if (cmd == "panelscene") { int v; iss >> v; forms::SetPanelScene(v != 0);   // v8.0
+            s_status = forms::PanelScene() ? "PANEL: SCENE (v8.1)" : (forms::PanelApp() ? "PANEL: VAR" : "PANEL: YOK"); }
         // ---- v7: proje yöneticisi akış testleri ----
         else if (cmd == "projcreate") {
             // projcreate <ad> [vsYili] [backend] — klasör: <cwd>/V7Projeler
@@ -1663,9 +1706,489 @@ static void SelftestStep() {
             s_status = (parentName == actual) ? ("PARENTOK " + childName + "->" + actual)
                                               : ("PARENTFAIL " + childName + "->" + actual + " (" + parentName + " bekleniyordu)");
         }
+        // ---- v8.2: DERLEME MERKEZİ test kancaları ----
+        else if (cmd == "buildset") {
+            // buildset <bit 0=x64|1=x86> <cfg 0=Release|1=Debug> <dx 0..5 (5=dx8)>
+            int b = 0, c = 0, dx = 0;
+            iss >> b >> c >> dx;
+            s_buildBit = b ? 1 : 0;
+            s_buildCfg = c ? 1 : 0;
+            if (dx >= 0 && dx <= 5) codegen::g_settings.backend = dx;   // v8.4: 5 = DX8
+            char buf[96];
+            snprintf(buf, sizeof buf, "BUILDSET bit=%s cfg=%s dx=%s",
+                     s_buildBit ? "x86" : "x64", s_buildCfg ? "Debug" : "Release",
+                     BackendIdA((EditorBackend)codegen::g_settings.backend));
+            s_status = buf;
+        }
+        else if (cmd == "buildopen") { s_buildOpen = true; s_status = "BUILD-OPEN"; }
+        else if (cmd == "buildone") { s_buildOpen = true; DoBuildOne();
+            s_status = buildint::IsRunning() ? ("BUILD-START-OK 1 " + s_status) : ("BUILD-START-FAIL " + s_status); }
+        else if (cmd == "buildtoplu") { s_buildOpen = true; DoBuildToplu();
+            s_status = buildint::IsRunning() ? ("BUILD-START-OK " + std::to_string(buildint::Jobs().size()) + " " + s_status) : ("BUILD-START-FAIL " + s_status); }
+        else if (cmd == "buildmega") { s_buildOpen = true; DoBuildMega();
+            s_status = buildint::IsRunning() ? ("BUILD-START-OK " + std::to_string(buildint::Jobs().size()) + " " + s_status) : ("BUILD-START-FAIL " + s_status); }
+        else if (cmd == "buildwait") {
+            // buildwait [maxKare] — kuyruk bitene dek bekle (varsayılan 1200 kare)
+            int maxf = 1200; iss >> maxf;
+            if (maxf <= 0) maxf = 1200;
+            s_selftestLines.insert(s_selftestLines.begin(),
+                                   "buildwait2 " + std::to_string(s_selftestFrame + maxf));
+            return;   // sonraki karede buildwait2 işlenir
+        }
+        else if (cmd == "buildwait2") {
+            int deadline = 0; iss >> deadline;
+            if (!buildint::IsRunning()) { s_status = "BUILD-WAIT-OK"; }
+            else if (s_selftestFrame >= deadline) { s_status = "BUILD-WAIT-TIMEOUT"; }
+            else {
+                s_selftestLines.insert(s_selftestLines.begin(),
+                                       "buildwait2 " + std::to_string(deadline));
+                s_selftestWaitUntil = s_selftestFrame + 2;
+                return;
+            }
+        }
+        else if (cmd == "buildstate") {
+            // durum tek satır: BUILD idle|needsync|building|done ok=N fail=N i=M/T
+            const char* st = buildint::GetState() == buildint::State::Idle ? "idle"
+                           : buildint::GetState() == buildint::State::NeedSync ? "needsync"
+                           : buildint::GetState() == buildint::State::Building ? "building" : "done";
+            char buf[96];
+            snprintf(buf, sizeof buf, "BUILD %s ok=%d fail=%d i=%d/T=%zu", st,
+                     buildint::OkCount(), buildint::FailCount(),
+                     buildint::CurrentIndex(), buildint::Jobs().size());
+            s_status = buf;
+        }
+        else if (cmd == "builddx") {
+            // mevcut üretim DX'i (mega geri-yükleme testi)
+            s_status = std::string("BUILDDX ") + BackendIdA((EditorBackend)codegen::g_settings.backend);
+        }
+        else if (cmd == "buildresults") {
+            // buildresults <dosya> — sonuç tablosunu dosyaya yaz (e2e doğrulama)
+            std::string f; std::getline(iss, f); f = TrimA(f);
+            FILE* fp = fopen(f.c_str(), "wb");
+            if (fp) {
+                auto& jobs = buildint::Jobs();
+                auto& res = buildint::Results();
+                fprintf(fp, "total=%zu ok=%d fail=%d backend=%s\n", jobs.size(),
+                        buildint::OkCount(), buildint::FailCount(),
+                        BackendIdA((EditorBackend)codegen::g_settings.backend));
+                for (size_t i = 0; i < jobs.size() && i < res.size(); i++) {
+                    const char* st = res[i].status == buildint::JobStatus::Ok ? "OK"
+                                   : res[i].status == buildint::JobStatus::Failed ? "FAIL"
+                                   : res[i].status == buildint::JobStatus::SyncFailed ? "SYNCFAIL"
+                                   : res[i].status == buildint::JobStatus::Cancelled ? "CANCEL"
+                                   : "PEND";
+                    fprintf(fp, "%zu\t%s\t%s\t%s\t%s\texit=%d\terr=%d\t%s\n", i,
+                            st, buildint::JobLabel(jobs[i]).c_str(), jobs[i].platform.c_str(),
+                            jobs[i].config.c_str(), res[i].exitCode, res[i].errors,
+                            res[i].output.c_str());
+                }
+                fclose(fp);
+                s_status = "BUILDRESULTS yazildi: " + f;
+            } else s_status = "BUILDRESULTS yazilamadi: " + f;
+        }
+        else if (cmd == "buildcancel") { buildint::Cancel(); s_status = "BUILD-CANCELLED"; }
+        else if (cmd == "buildmsb") {
+            std::string m = buildint::DetectMSBuild(codegen::g_settings.vsYear);
+            s_status = buildint::FakeMode() ? ("BUILDMSB FAKE " + m) : ("BUILDMSB " + m);
+        }
+        // ---- v8.3: DİYALOG Z-SIRASI test kancaları ----
+        // ("Derleme Merkezi formun arkasında kalıyor, tıklanamıyor" düzeltmesi)
+        else if (cmd == "buildz") {
+            // buildz <out.txt> — Derleme Merkezi penceresi TASARIM FORMUNUN
+            // ÜSTÜNDE mi? g.Windows dizisinde panel formdan SONRA gelmeli
+            // (dizi sırası = çizim sırası = hit-test önceliği).
+            // order=1 panel üstte (DOĞRU) / 0 panel arkada (HATA) / -2 pencere yok
+            // Ayrıca form/panel/x64-radyo dikdörtgenlerini de yazar — örtüşme
+            // analizi (radyo formun içinde mi?) test raporunda görünür kalır.
+            std::string p; std::getline(iss, p); p = TrimA(p);
+            ImGuiWindow* formW  = ImGui::FindWindowByName(canvas::FormWindowTitle());
+            ImGuiWindow* buildW = ImGui::FindWindowByName(kDlgBuild);
+            int order = -2;
+            if (formW && buildW) {
+                ImGuiContext& g = *GImGui;
+                int fi = -1, bi = -1;
+                for (int i = 0; i < g.Windows.Size; i++) {
+                    if (g.Windows[i] == formW)  fi = i;
+                    if (g.Windows[i] == buildW) bi = i;
+                }
+                order = (fi >= 0 && bi >= 0 && bi > fi) ? 1 : 0;
+            }
+            FILE* fp = fopen(p.c_str(), "wb");
+            if (fp) {
+                fprintf(fp, "order=%d form='%s' panel='%s'\n",
+                        order, canvas::FormWindowTitle(), kDlgBuild);
+                if (formW)  fprintf(fp, "formrect=%.0f,%.0f %.0fx%.0f\n",
+                                    formW->Pos.x, formW->Pos.y, formW->Size.x, formW->Size.y);
+                if (buildW) fprintf(fp, "panelrect=%.0f,%.0f %.0fx%.0f\n",
+                                    buildW->Pos.x, buildW->Pos.y, buildW->Size.x, buildW->Size.y);
+                if (s_x64RadioMin.x >= 0) fprintf(fp, "x64radio=%.0f,%.0f %.0fx%.0f\n",
+                                    s_x64RadioMin.x, s_x64RadioMin.y,
+                                    s_x64RadioMax.x - s_x64RadioMin.x, s_x64RadioMax.y - s_x64RadioMin.y);
+                fclose(fp);
+            }
+            s_status = (order == 1) ? "BUILDZ-OK panel formun ustunde"
+                                    : ("BUILDZ-FAIL order=" + std::to_string(order));
+        }
+        else if (cmd == "buildclick") {
+            // buildclick — paneldeki x64 radyo düğmesinin GERÇEK çizim
+            // dikdörtgenine Win32 mesaj kuyruğu üzerinden tıkla. x64 radyosu
+            // tasarım formunun ÖRTÜŞTÜĞÜ bölgededir: z-sırası bozukken (v8.2)
+            // bu tık FORM tarafından yutulurdu — test önce buildset 1 0 0 ile
+            // bit'i x86 yapar; tıklamadan sonra x64'e dönmüşse tık panelE ULAŞMIŞTIR.
+            if (s_x64RadioMin.x >= 0 && s_x64RadioMax.x > s_x64RadioMin.x) {
+                int cx = (int)((s_x64RadioMin.x + s_x64RadioMax.x) * 0.5f);
+                int cy = (int)((s_x64RadioMin.y + s_x64RadioMax.y) * 0.5f);
+                Inject(0, WM_MOUSEMOVE, 0, MAKELPARAM(cx, cy));
+                Inject(0, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cx, cy));
+                Inject(1, WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+                s_status = "buildclick x64radio";
+            } else s_status = "buildclick: radyo konumu yok (panel acik mi?)";
+        }
+        else if (cmd == "buildsel") {
+            // buildsel — panel seçim durumunu durum çubuğuna yaz
+            // (buildclick'ten sonra: bit=x64 ise tıklama panelden geçti)
+            char buf[96];
+            snprintf(buf, sizeof buf, "BUILDSEL bit=%s cfg=%s dx=%s",
+                     s_buildBit ? "x86" : "x64", s_buildCfg ? "Debug" : "Release",
+                     BackendIdA((EditorBackend)codegen::g_settings.backend));
+            s_status = buf;
+        }
         else if (cmd == "quit") { PostQuitMessage(0); s_selftestActive = false; return; }
     }
     s_selftestActive = false;
+}
+
+// ---------------------------------------------------------------------------
+//  v8.2 — DERLEME MERKEZİ (Derle / Toplu Derle / Mega Derle — MSBuild)
+//  Kullanıcı talebi: "imgui editorde derle ye basınca = vs2019 da derleyebilme,
+//  derleme biti (x64, x86) ve derleme tipi (release, debug) olacak, seçime göre
+//  derleyecek, dx seçimi de olacak; toplu derle = x64 x32 release debug;
+//  mega derle = tüm dx sürümlerinde tek tek hepsi + toplu."
+// ---------------------------------------------------------------------------
+// senkron geri çağrısı: kuyruk "needSync" dediğinde aktif proje O backend ile
+// yeniden üretilir (mega derlemede DX geçişi burada olur; UI iş parçacığında)
+static bool BuildSyncFn(int backend, std::string& err) {
+    // ÖNEMLİ: UpdateProject senkron sırasında g_settings.backend'i PROJE KAYDI-
+    // daki değerle yeniden yazar (v7.2 kimlik korunumu) → DX geçişinin kalıcı
+    // olması için kaydı da güncelle (yoksa mega derlemede her grup DX11'e düşer).
+    if (projmgr::ProjectEntry* ap = projmgr::ActiveProject()) ap->backend = backend;
+    codegen::g_settings.backend = backend;      // bu DX ile üret
+    std::string st;
+    if (!projmgr::SyncActiveProject(&st, &err)) {
+        err = err.empty() ? "senkron başarısız (aktif proje yok?)" : err;
+        return false;
+    }
+    return true;
+}
+
+// aktif proje çözümü (yoksa en son kullanılan) — sln + proje adı
+static bool BuildEnsureActive(std::string& sln, std::string& pn) {
+    projmgr::ProjectEntry* ap = projmgr::ActiveProject();
+    if (!ap && !projmgr::History().empty()) { projmgr::SetActive(0); ap = projmgr::ActiveProject(); }
+    if (!ap) return false;
+    if (ap->sln.empty() || !FileExistsA(ap->sln)) return false;
+    sln = ap->sln;
+    pn = ap->name.empty() ? codegen::g_settings.projectName : ap->name;
+    return true;
+}
+
+// kuyruk başlatma ortak gövdesi
+static void DoBuildStart(std::vector<buildint::BuildJob>&& jobs, const char* ne) {
+    // ön koşul 1: proje
+    std::string sln, pn;
+    if (!BuildEnsureActive(sln, pn)) {
+        // (BuildEnsureActive jobs'tan önce kontrol edilmeliydi — buraya yalnız
+        //  proje VARKEN gelinir; güvenlik için tekrar)
+        s_status = std::string("Derleme: ") + ne + " — önce proje oluşturun (Ctrl+Shift+N) veya Projelerim'den açın";
+        s_buildInfo = s_status;
+        return;
+    }
+    // ön koşul 2: MSBuild (fake mod hariç)
+    buildint::SetYearHint(codegen::g_settings.vsYear);
+    std::string msb = buildint::DetectMSBuild(codegen::g_settings.vsYear);
+    if (msb.empty() && !buildint::FakeMode()) {
+        s_status = "Derleme: MSBuild bulunamadı — VS2019 kurulu mu? (vswhere + klasör taraması)";
+        s_buildInfo = s_status;
+        s_buildOpen = true;
+        return;
+    }
+    std::string err;
+    if (buildint::Start(jobs, &err)) {
+        s_buildRestoreBackend = codegen::g_settings.backend;   // bitince bu DX'e dön
+        s_status = std::string(ne) + " başladı: " + std::to_string(jobs.size()) + " iş";
+        s_buildInfo = s_status;
+        s_buildOpen = true;
+    } else {
+        s_status = "Derleme başlatılamadı: " + err;
+        s_buildInfo = s_status;
+    }
+}
+
+static void DoBuildOne() {
+    std::string sln, pn;
+    if (!BuildEnsureActive(sln, pn)) {
+        s_status = "Derleme: önce proje oluşturun (Ctrl+Shift+N) veya Projelerim'den açın";
+        s_buildInfo = s_status;
+        s_buildOpen = true;
+        return;
+    }
+    DoBuildStart(buildint::MakeJobsSingle(sln, pn, codegen::g_settings.backend,
+                                          s_buildBit == 0, s_buildCfg == 0,
+                                          forms::ProjectDll()), "Derle");
+}
+static void DoBuildToplu() {
+    std::string sln, pn;
+    if (!BuildEnsureActive(sln, pn)) {
+        s_status = "Toplu derleme: önce proje oluşturun (Ctrl+Shift+N) veya Projelerim'den açın";
+        s_buildInfo = s_status;
+        s_buildOpen = true;
+        return;
+    }
+    DoBuildStart(buildint::MakeJobsToplu(sln, pn, codegen::g_settings.backend,
+                                         forms::ProjectDll()), "Toplu Derle");
+}
+static void DoBuildMega() {
+    std::string sln, pn;
+    if (!BuildEnsureActive(sln, pn)) {
+        s_status = "Mega derleme: önce proje oluşturun (Ctrl+Shift+N) veya Projelerim'den açın";
+        s_buildInfo = s_status;
+        s_buildOpen = true;
+        return;
+    }
+    bool downgraded = false;
+    auto jobs = buildint::MakeJobsMega(sln, pn, forms::ProjectDll(), &downgraded);
+    DoBuildStart(std::move(jobs), "Mega Derle");
+    // v8.4: çıktı klasör düzenini bilgi satırına yaz — kullanıcı hangi DLL'i
+    // enjekte edeceğini panelde GÖRSÜN (klasörler iş listesinde de görünür)
+    if (buildint::IsRunning()) {
+        std::string slnDir = DirOfA(sln);
+        while (!slnDir.empty() && (slnDir.back() == '\\' || slnDir.back() == '/')) slnDir.pop_back();
+        s_buildInfo = forms::ProjectDll()
+            ? ("Mega: 5 DX × (Release/Debug × x86/x64) = 20 DLL → " + slnDir +
+               "\\Release\\dx8\\" + pn + ".dll ... " + slnDir + "\\Debug\\dx12\\" + pn +
+               ".dll (x86'lar ana klasörde, x64'ler \\x64 altında — Metin2'ye x86'ları enjekte edin)")
+            : ("Mega: 5 motor × (Release/Debug × x86/x64) = 20 EXE → " + slnDir +
+               "\\Release\\dx9\\" + pn + ".exe ... " + slnDir + "\\Debug\\opengl3\\" + pn + ".exe");
+        s_status = s_buildInfo;
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  v8.2 — Derleme Merkezi penceresi
+// ---------------------------------------------------------------------------
+static void DrawBuildPanel(ImVec2 disp) {
+    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f - 390, disp.y * 0.5f - 270), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(780, 560), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(kDlgBuild, &s_buildOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings))
+        { ImGui::End(); return; }
+
+    bool running = buildint::IsRunning();
+
+    // ---- MSBuild bilgisi ----
+    {
+        static bool probed = false;
+        static std::string msbPath;
+        if (!probed) { msbPath = buildint::DetectMSBuild(codegen::g_settings.vsYear); probed = true; }
+        if (ImGui::Button("Yenile")) { msbPath = buildint::DetectMSBuild(codegen::g_settings.vsYear, true); }
+        ImGui::SameLine();
+        if (buildint::FakeMode()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.3f, 1.0f));
+            ImGui::TextUnformatted("TEST MODU (IMOD_FAKE_MSBUILD)");
+            ImGui::PopStyleColor();
+        } else if (msbPath.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.5f, 0.4f, 1.0f));
+            ImGui::TextUnformatted("MSBuild BULUNAMADI — VS2019/VS2022 kurulu mu?");
+            ImGui::PopStyleColor();
+        } else {
+            ImGui::Text("MSBuild (VS%d): %s", codegen::g_settings.vsYear, msbPath.c_str());
+        }
+    }
+
+    // ---- proje bilgisi ----
+    {
+        projmgr::ProjectEntry* ap = projmgr::ActiveProject();
+        if (!ap && !projmgr::History().empty()) { projmgr::SetActive(0); ap = projmgr::ActiveProject(); }
+        if (ap) ImGui::Text("Proje: %s   |   Hedef: %s   |   Araç takımı: VS%d (%s)",
+                            ap->name.c_str(), forms::ProjectDll() ? "DLL (enjeksiyon)" : "EXE (uygulama)",
+                            codegen::g_settings.vsYear,
+                            codegen::g_settings.vsYear == 2017 ? "v141" :
+                            codegen::g_settings.vsYear == 2022 ? "v143" : "v142");
+        else {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.3f, 1.0f));
+            ImGui::TextUnformatted("AKTİF PROJE YOK — Ctrl+Shift+N ile oluşturun veya Projelerim'den açın");
+            ImGui::PopStyleColor();
+        }
+    }
+
+    ImGui::Separator();
+
+    // ---- seçimler: bit + tip + dx ----
+    ImGui::TextUnformatted("Derleme biti:");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("x64 (64-bit)", s_buildBit == 0)) s_buildBit = 0;
+    s_x64RadioMin = ImGui::GetItemRectMin();   // v8.3: buildclick test kancası
+    s_x64RadioMax = ImGui::GetItemRectMax();
+    ImGui::SameLine();
+    if (ImGui::RadioButton("x86 / x32 (32-bit)", s_buildBit == 1)) s_buildBit = 1;
+    ImGui::SameLine();
+    ImGui::TextUnformatted("   Tip:");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Release", s_buildCfg == 0)) s_buildCfg = 0;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Debug", s_buildCfg == 1)) s_buildCfg = 1;
+
+    bool dll = forms::ProjectDll();
+    // v8.4: DLL hedefi → DX8 dahil 5 DirectX motoru (Metin2 = D3D8 oyunu);
+    // EXE hedefi → klasik 5 (OpenGL 3'lü). DLL üretimi artık SEÇİLİ DX'i kullanır.
+    ImGui::TextUnformatted(dll
+        ? "DX (grafik motoru): DLL kendi pencerelerini seçili DX ile çizer —"
+          " dx8 = Metin2 native (sahne kancası + kendi D3D8 çizimi)"
+        : "DX (grafik motoru):");
+    ImGui::SameLine();
+    static const char* dllBes[] = { "DirectX 8", "DirectX 9", "DirectX 10", "DirectX 11", "DirectX 12" };
+    static const int   dllVal[] = { (int)EditorBackend::DX8, (int)EditorBackend::DX9,
+                                    (int)EditorBackend::DX10, (int)EditorBackend::DX11,
+                                    (int)EditorBackend::DX12 };
+    static const char* exeBes[] = { "DirectX 11", "DirectX 9", "DirectX 10", "DirectX 12", "OpenGL 3" };
+    static const int   exeVal[] = { (int)EditorBackend::DX11, (int)EditorBackend::DX9,
+                                    (int)EditorBackend::DX10, (int)EditorBackend::DX12,
+                                    (int)EditorBackend::OPENGL3 };
+    const char** bes = dll ? dllBes : exeBes;
+    const int*    val = dll ? dllVal : exeVal;
+    int sel = dll ? 3 /*DX11*/ : 0;                 // listede olmayan → DX11 görünür
+    for (int i = 0; i < 5; i++) if (val[i] == codegen::g_settings.backend) sel = i;
+    int newSel = sel;
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("##builddx", &newSel, bes, 5) && newSel != sel)
+        codegen::g_settings.backend = val[newSel];
+
+    // ---- düğmeler ----
+    {
+        ImGui::BeginDisabled(running);
+        if (ImGui::Button("DERLE", ImVec2(140, 34))) DoBuildOne();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.34f, 0.18f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.48f, 0.26f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.28f, 0.62f, 0.34f, 1.0f));
+        if (ImGui::Button("TOPLU DERLE  (4)", ImVec2(170, 34))) DoBuildToplu();
+        ImGui::PopStyleColor(3);
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.14f, 0.42f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.44f, 0.22f, 0.62f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.58f, 0.32f, 0.80f, 1.0f));
+        if (ImGui::Button("MEGA DERLE  (5 DX × 4)", ImVec2(200, 34))) DoBuildMega();
+        ImGui::PopStyleColor(3);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("DERLE      : seçili bit × tip × DX → 1 derleme\n"
+                              "TOPLU DERLE: seçili DX → x64/x86 × Release/Debug (4 derleme)\n"
+                              "MEGA DERLE : TÜM DX'ler KENDİ KLASÖRÜNE (v8.4) — 5 DX × (Release/Debug × x86/x64) = 20 derleme\n"
+                              "             DLL : dx8, dx9, dx10, dx11, dx12   →  \\Release\\dx8\\Ad.dll ... \\Debug\\dx12\\Ad.dll\n"
+                              "                   (x86 = ana klasör — Metin2 enjeksiyonu; x64 = \\x64 alt klasörü)\n"
+                              "             EXE : dx9, dx10, dx11, dx12, opengl3 → aynı klasör düzeni (.exe)\n"
+                              "             (her DX için proje yeniden üretilir — needSync)");
+        if (running) {
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.14f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.72f, 0.22f, 0.18f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.88f, 0.28f, 0.22f, 1.0f));
+            if (ImGui::Button("İPTAL", ImVec2(90, 34))) { buildint::Cancel(); s_status = "Derleme iptal edildi"; }
+            ImGui::PopStyleColor(3);
+        }
+    }
+
+    // ---- ilerleme ----
+    {
+        float pr = buildint::Progress();
+        ImGui::ProgressBar(pr, ImVec2(-1, 18), "");
+        std::string sl = buildint::StatusLine();
+        if (!sl.empty()) {
+            bool okAll = buildint::FailCount() == 0;
+            ImGui::PushStyleColor(ImGuiCol_Text, running ? ImVec4(0.85f, 0.85f, 0.45f, 1.0f)
+                                      : (okAll ? ImVec4(0.45f, 0.9f, 0.55f, 1.0f)
+                                               : ImVec4(1.0f, 0.5f, 0.4f, 1.0f)));
+            ImGui::TextUnformatted(sl.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (!s_buildInfo.empty() && !running) {
+            ImGui::TextWrapped("%s", s_buildInfo.c_str());
+        }
+    }
+
+    ImGui::Separator();
+
+    // ---- iş listesi ----
+    {
+        auto& jobs = buildint::Jobs();
+        auto& res  = buildint::Results();
+        if (!jobs.empty()) {
+            if (ImGui::BeginChild("##buildjobs", ImVec2(-1, 150), ImGuiChildFlags_Borders)) {
+            for (size_t i = 0; i < jobs.size(); i++) {
+                const char* mark = "[ ]";
+                ImVec4 col(0.6f, 0.6f, 0.6f, 1.0f);
+                if (i < res.size()) {
+                    switch (res[i].status) {
+                    case buildint::JobStatus::Ok:         mark = "[OK]";     col = ImVec4(0.45f, 0.9f, 0.55f, 1.0f); break;
+                    case buildint::JobStatus::Failed:     mark = "[HATA]";   col = ImVec4(1.0f, 0.45f, 0.4f, 1.0f); break;
+                    case buildint::JobStatus::SyncFailed: mark = "[SENK]";   col = ImVec4(1.0f, 0.6f, 0.3f, 1.0f); break;
+                    case buildint::JobStatus::Cancelled:  mark = "[İPT]";    col = ImVec4(0.8f, 0.7f, 0.4f, 1.0f); break;
+                    case buildint::JobStatus::Running:    mark = "[..]";     col = ImVec4(0.9f, 0.9f, 0.4f, 1.0f); break;
+                    default: break;
+                    }
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, col);
+                ImGui::Text("%s %2d/%2d  %-18s", mark, (int)i + 1, (int)jobs.size(),
+                            buildint::JobLabel(jobs[i]).c_str());
+                ImGui::PopStyleColor();
+                if (i < res.size() && res[i].status != buildint::JobStatus::Pending) {
+                    ImGui::SameLine();
+                    ImGui::Text(" %4.1fs  hata:%d uyarı:%d  %s",
+                                res[i].seconds, res[i].errors, res[i].warnings,
+                                res[i].output.empty() ? "(çıktı bulunamadı)" : res[i].output.c_str());
+                }
+            }
+            if (running) ImGui::SetScrollHereY(1.0f);
+            }
+            ImGui::EndChild();
+        }
+    }
+
+    // ---- canlı log ----
+    {
+        ImGui::TextUnformatted("Derleme çıktısı (canlı):");
+        if (ImGui::BeginChild("##buildlog", ImVec2(-1, 130), ImGuiChildFlags_Borders)) {
+            std::string t = buildint::LogTail();
+            if (t.empty()) ImGui::TextUnformatted("(henüz çıktı yok)");
+            else {
+                ImGui::TextUnformatted(t.c_str());
+                ImGui::SetScrollHereY(1.0f);
+            }
+        }
+        ImGui::EndChild();
+    }
+
+    // ---- alt eylemler ----
+    {
+        if (ImGui::Button("Çıktı Klasörünü Aç")) {
+            std::string sln, pn;
+            if (BuildEnsureActive(sln, pn))
+                ShellExecuteW(nullptr, L"open", Utf8ToWideStr(DirOfA(sln)).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Log Klasörünü Aç")) {
+            std::string sln, pn;
+            if (BuildEnsureActive(sln, pn))
+                ShellExecuteW(nullptr, L"open", Utf8ToWideStr(JoinPathA(DirOfA(sln), "build_logs")).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(running);
+        if (ImGui::Button("Sonucu Temizle")) {
+            buildint::Clear();
+            s_buildInfo.clear();
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
 }
 
 // ---------------------------------------------------------------------------
@@ -1706,6 +2229,28 @@ void Draw(EditorState* es, ImGuiIO& io) {
     SelftestStep();
     s_selftestFrame++;
 
+    // v8.2 — DERLEME MERKEZİ: senkron bağla + kuyruğu ilerlet + bitişi yakala
+    static bool s_buildSyncBound = false;
+    if (!s_buildSyncBound) { buildint::SetSyncFn(BuildSyncFn); s_buildSyncBound = true; }
+    buildint::Tick();
+    {
+        bool brunning = buildint::IsRunning();
+        if (s_buildWasRunning && !brunning) {
+            std::string sl = buildint::StatusLine();
+            s_status = sl.empty() ? "Derleme kuyruğu bitti" : sl;
+            // mega derleme: kullanıcının DX'ine dön + projeyi o DX ile tazele
+            if (s_buildRestoreBackend >= 0) {
+                if (projmgr::ProjectEntry* ap = projmgr::ActiveProject())
+                    ap->backend = s_buildRestoreBackend;
+                codegen::g_settings.backend = s_buildRestoreBackend;
+                std::string st, err;
+                projmgr::SyncActiveProject(&st, &err);
+                s_buildRestoreBackend = -1;
+            }
+        }
+        s_buildWasRunning = brunning;
+    }
+
     // ---- menü çubuğu ----
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("Dosya")) {
@@ -1732,6 +2277,9 @@ void Draw(EditorState* es, ImGuiIO& io) {
                     else s_status = "Yazilamadi: " + err;
                 } else s_status = "Once 'Yeni Proje Olustur' ile bir proje yarat";
             }
+            ImGui::Separator();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Derleme Merkezi (F8)", "Derle / Toplu / Mega")) s_buildOpen = true;
             ImGui::Separator();
             if (ImGui::MenuItem("ImGui SDK Klasorunu Ac (%APPDATA%\\imgui_sdk)")) sdkint::OpenSdkFolder();
             if (ImGui::MenuItem("ImGui SDK'yi Kur / Yenile")) {
@@ -1821,6 +2369,8 @@ void Draw(EditorState* es, ImGuiIO& io) {
         if (ToolbarButton("Sil", "Sil (Del)", !g_model.selList.empty())) { g_model.PushUndo(); g_model.DeleteList(g_model.ValidSelection()); }
         ToolbarSep();
         if (ToolbarButton("\303\234ret", "Kod \303\234ret (F6)")) s_genDialog = true;
+        ImGui::SameLine();
+        if (ToolbarButton("Derle", "Derleme Merkezi (F8) \xe2\x80\x94 VS2019 MSBuild: bit (x64/x86) x tip (Release/Debug) x DX; Toplu = 4'l\xc3\xbc, Mega = t\xc3\xbcm DX'ler")) s_buildOpen = true;
         ToolbarSep();
         if (ToolbarButton("Projelerim", "Projelerim — gecmis (Ctrl+Shift+P)")) s_projectsOpen = true;
         ImGui::SameLine();
@@ -1859,29 +2409,46 @@ void Draw(EditorState* es, ImGuiIO& io) {
         {
             bool dllMode = forms::ProjectDll();   // v7.8: DLL'de panel ANLAMLIDIR (VAR = oyun penceresinin içi)
             bool panelOn = forms::PanelApp();     // v7.5: VAR = konak pencere (YOK = özel mod, vurgulu)
-            if (!panelOn) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.34f, 0.26f, 0.12f, 0.95f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.36f, 0.16f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.48f, 0.22f, 1.0f));
+            bool scene  = forms::PanelScene();    // v8.0: SCENE = formlar OYUNUN SAHNESİNDE (yalnız DLL'de)
+            int  pstate = (dllMode && scene) ? 2 : (panelOn ? 1 : 0);   // 0=YOK 1=VAR 2=SCENE
+            if (pstate != 1) {   // YOK turuncu, SCENE mor
+                if (pstate == 0) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.34f, 0.26f, 0.12f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.36f, 0.16f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.48f, 0.22f, 1.0f));
+                } else {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.14f, 0.42f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.44f, 0.22f, 0.62f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.58f, 0.32f, 0.80f, 1.0f));
+                }
             }
-            if (ImGui::Button(panelOn ? "Panel: VAR" : "Panel: YOK")) {
-                forms::SetPanelApp(!panelOn);
-                g_modelDirty = true;      // otomatik senkron main.cpp/dllmain.cpp + Render'lar yenilensin
-                // v7.8: DLL'de Panel: VAR → formlar OYUN penceresinin İÇİNDE (dışarı çıkamaz)
+            if (ImGui::Button(pstate == 2 ? "Panel: SCENE" : (panelOn ? "Panel: VAR" : "Panel: YOK"))) {
+                // v8.0: DLL'de \303\274\303\247 durum d\303\266ng\303\274s\303\274: VAR \342\206\222 YOK \342\206\222 SCENE \342\206\222 VAR
+                // EXE'de SCENE yok (oyun s\303\274reci olmad\304\261\304\237\304\261 i\303\247in anlams\304\261z) \342\200\224 VAR \342\206\224 YOK (v7.5 davran\304\261\305\237\304\261)
+                if (dllMode) {
+                    if (pstate == 1)      forms::SetPanelApp(false);            // VAR  \342\206\222 YOK
+                    else if (pstate == 0) forms::SetPanelScene(true);            // YOK  \342\206\222 SCENE
+                    else { forms::SetPanelScene(false); forms::SetPanelApp(true); }   // SCENE \342\206\222 VAR
+                } else {
+                    forms::SetPanelApp(!panelOn);
+                }
+                g_modelDirty = true;      // otomatik senkron dllmain.cpp + Form render'lar\304\261 yenilensin
                 if (dllMode)
-                    s_status = forms::PanelApp()
-                        ? "Panel: VAR \342\200\224 DLL: formlar OYUN penceresinin i\303\247inde a\303\247\304\261l\304\261r; DI\305\236INA \303\207IKAMAZ, oyunla birlikte hareket eder (ek panel penceresi YOK) \342\200\224 F9: \303\247al\304\261\305\237ma an\304\261nda YOK'a ge\303\247ilir (v7.9)"
-                        : "Panel: YOK \342\200\224 DLL: HER FORM ba\304\237\304\261ms\304\261z pencerede; oyun penceresinin DI\305\236INA da s\303\274r\303\274klenebilir \342\200\224 F9: \303\247al\304\261\305\237ma an\304\261nda VAR'a ge\303\247ilir (v7.9)";
+                    s_status = (forms::PanelScene())
+                        ? "Panel: SCENE \342\200\224 v8.1: formlar OYUNUN SAHNES\304\260NDE \303\247izilir (lpd3d gibi): grafik API'si tespit edilir (exe importu = kesin kan\304\261t), cihaz i\305\237aret\303\247isi exe-desen taramas\304\261yla bulunur, EndScene vtable kancas\304\261 kurulur; formlar oyunun KEND\304\260 cihaz\304\261nda render edilir (GfxApiFinder v1.4 + mt2hook v2.4 k\304\261rm\304\261z\304\261 kutu tekni\304\237i) \342\200\224 F9: \303\247al\304\261\305\237ma an\304\261nda YOK'a ge\303\247ilir (sahne \342\206\224 ba\304\237\304\261ms\304\261z pencereler)"
+                        : (forms::PanelApp()
+                           ? "Panel: VAR \342\200\224 DLL: formlar OYUN penceresinin i\303\247inde a\303\247\304\261l\304\261r; DI\305\236INA \303\207IKAMAZ, oyunla birlikte hareket eder (ek panel penceresi YOK) \342\200\224 F9: \303\247al\304\261\305\237ma an\304\261nda YOK'a ge\303\247ilir"
+                           : "Panel: YOK \342\200\224 DLL: HER FORM ba\304\237\304\261ms\304\261z pencerede; oyun penceresinin DI\305\236INA da s\303\274r\303\274klenebilir \342\200\224 F9: \303\247al\304\261\305\237ma an\304\261nda VAR'a ge\303\247ilir; SCENE'ye ge\303\247mek i\303\247in bir kez daha bas\304\261n (v8.1)");
                 else
                     s_status = forms::PanelApp()
                         ? "Panel: VAR \342\200\224 formlar 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen pencereler (klasik mod)"
                         : "Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde: ShowForm YEN\304\260 pencere a\303\247ar, k\303\274\303\247\303\274k X formu TAM kapat\304\261r";
             }
-            if (!panelOn) ImGui::PopStyleColor(3);
+            if (pstate != 1) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(dllMode
-                    ? "DLL modu (v7.8):\nVAR = formlar KONA\304\236IN (oyun, \303\266r. 64bit_game.exe) penceresinin \304\260\303\207\304\260NDE a\303\247\304\261l\304\261r:\n  \342\200\242 EK panel penceresi YOK \342\200\224 konak = oyunun penceresinin kendisi\n  \342\200\242 Form, oyun penceresinin DI\305\236INA \303\207IKAMAZ (s\303\274r\303\274klerken kenar\304\261nda DURUR)\n  \342\200\242 Oyun penceresiyle B\304\260RL\304\260KTE hareket eder, oyunun \303\234ST\303\234NDE kal\304\261r\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle BA\304\236IMSIZ \342\200\224 oyun\n  penceresinin DI\305\236INA da s\303\274r\303\274klenebilir\nF9 (v7.9) = VAR \342\206\224 YOK \303\247al\304\261\305\237ma an\304\261nda ge\303\247i\305\237 \342\200\224 yaln\304\261z DLL'de (imod_mode() ile de ayn\304\261 i\305\237)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r"
-                    : "VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod)\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde:\n  \342\200\242 ShowForm(\"Form2\") \342\206\222 Form2 YEN\304\260 pencere olarak a\303\247\304\261l\304\261r (Form1 a\303\247\304\261k kal\304\261r, boyutlar kar\304\261\305\237maz)\n  \342\200\242 Ba\305\237l\304\261k \303\247ubu\304\237undan serbest s\303\274r\303\274klenir, kenarlardan boyutlan\304\261r\n  \342\200\242 K\303\274\303\247\303\274k X d\303\274\304\237mesi formu TAM kapat\304\261r (CloseForm); t\303\274m\303\274 kapan\304\261nca uygulama biter\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
+                    ? "DLL modu (v7.8 + v8.1):\nVAR = formlar KONA\304\236IN (oyun) penceresinin \304\260\303\207\304\260NDE a\303\247\304\261l\304\261r (d\304\261\305\237ar\304\261 \303\247\304\261kamaz, ek panel YOK)\nYOK = HER FORM ba\304\237\304\261ms\304\261z pencerede (oyun penceresinin d\304\261\305\237\304\261na da s\303\274r\303\274klenebilir)\nSCENE (v8.1) = formlar OYUNUN SAHNES\304\260NDE \303\247izilir \342\200\224 lpd3d gibi:\n  \342\200\242 grafik API tespiti: y\303\274kl\303\274 DLL'ler + OYUN EXE \304\260\303\207\304\260M TABLOSU (statik import = KES\304\260N kan\304\261t \342\200\224 GfxApiFinder v1.4 y\303\266ntemi)\n  \342\200\242 cihaz i\305\237aret\303\247isi: exe'nin yaz\304\261labilir b\303\266lgeleri taran\304\261r (exe-desen),\n    [exe+0x...] = IDirect3DDevice8/9* yolu bulunur (mt2hook v2.4 otomatik bulucu)\n  \342\200\242 EndScene vtable kancas\304\261 kurulur (kendini onar\304\261r) ve formlar oyunun\n    KEND\304\260 cihaz\304\261nda/sahnesinde \303\247izilir (mt2hook k\304\261rm\304\261z\304\261 kutu tekni\304\237inin ImGui'li hali)\n  \342\200\242 girdi: oyun penceresi alt s\304\261n\304\261flan\304\261r (fare/klavye ImGui'ye akar)\n  \342\200\242 D3D8 ve D3D9 oyunlar (Metin2 = D3D8) desteklidir\nF9 = \303\247al\304\261\305\237ma an\304\261nda ge\303\247i\305\237: SCENE \342\206\224 YOK (sahne \342\206\224 ba\304\237\304\261ms\304\261z pencereler)\nINSERT = men\303\274y\303\274 gizle/geri a\303\247 (her modda)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r (PanelScene anahtar\304\261)"
+                    : "VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod)\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde:\n  \342\200\242 ShowForm(\"Form2\") \342\206\222 Form2 YEN\304\260 pencere olarak a\303\247\304\261l\304\261r (Form1 a\303\247\304\261k kal\304\261r, boyutlar kar\304\261\305\237maz)\n  \342\200\242 Ba\305\237l\304\261k \303\247ubu\304\237undan serbest s\303\274r\303\274klenir, kenarlardan boyutlan\304\261r\n  \342\200\242 K\303\274\303\247\303\274k X d\303\274\304\237mesi formu TAM kapat\304\261r (CloseForm); t\303\274m\303\274 kapan\304\261nca uygulama biter\n(EXE'de SCENE yok \342\200\224 sahne y\303\274klemesi yaln\304\261z ENJEKS\304\260YON DLL'inde anlaml\304\261d\304\261r)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
         }
         ImGui::SameLine();
         // v7.7 \342\200\224 "Proje: EXE / DLL" \303\274retim hedefi (tek t\304\261kla DLL):
@@ -1906,7 +2473,7 @@ void Draw(EditorState* es, ImGuiIO& io) {
             }
             if (dll) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("EXE = normal uygulama (wWinMain)\nDLL = ENJEKS\304\260YON modu:\n  \342\200\242 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261 \342\200\224 LoadLibrary/inject an\304\261nda men\303\274 a\303\247\304\261l\304\261r\n  \342\200\242 Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle BA\304\236IMSIZ \342\200\224 oyun\n    penceresinin DI\305\236INA da s\303\274r\303\274klenebilir\n  \342\200\242 Panel: VAR (v7.8) \342\200\224 formlar OYUN PENCERES\304\260N\304\260N \304\260\303\207\304\260NDE \342\200\224 DI\305\236INA\n    \303\207IKAMAZ, oyunla birlikte hareket eder (ek panel penceresi yok)\n  \342\200\242 INSERT tu\305\237u: men\303\274y\303\274 gizle/geri a\303\247 (t\303\274m\303\274 kapal\304\261yken thread bekler \342\200\224 i\305\237lem kapanmaz)\n  \342\200\242 F9 tu\305\237u (v7.9): Panel VAR \342\206\224 YOK \303\247al\304\261\305\237ma an\304\261nda ge\303\247i\305\237 (yaln\304\261z DLL'de; imod_mode() ile de)\n  \342\200\242 Elle kontrol: imod_start() / imod_stop() / imod_toggle() (GetProcAddress)\n  \342\200\242 DLL \303\274retimi hep DirectX 11 kullan\304\261r (kendi cihaz\304\261 \342\200\224 kona\304\237\304\261n motoru \303\266nemsiz)\n  \342\200\242 fonts/ klas\303\266r\303\274n\303\274 DLL'in yan\304\261na kopyalay\304\261n\nPanel: VAR/YOK ayar\304\261 DLL'de de ge\303\247erlidir (v7.8)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
+                ImGui::SetTooltip("EXE = normal uygulama (wWinMain)\nDLL = ENJEKS\304\260YON modu:\n  \342\200\242 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261 \342\200\224 LoadLibrary/inject an\304\261nda men\303\274 a\303\247\304\261l\304\261r\n  \342\200\242 Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle BA\304\236IMSIZ \342\200\224 oyun\n    penceresinin DI\305\236INA da s\303\274r\303\274klenebilir\n  \342\200\242 Panel: VAR (v7.8) \342\200\224 formlar OYUN PENCERES\304\260N\304\260N \304\260\303\207\304\260NDE \342\200\224 DI\305\236INA\n    \303\207IKAMAZ, oyunla birlikte hareket eder (ek panel penceresi yok)\n  \342\200\242 INSERT tu\305\237u: men\303\274y\303\274 gizle/geri a\303\247 (t\303\274m\303\274 kapal\304\261yken thread bekler \342\200\224 i\305\237lem kapanmaz)\n  \342\200\242 F9 tu\305\237u (v7.9): Panel VAR \342\206\224 YOK \303\247al\304\261\305\237ma an\304\261nda ge\303\247i\305\237 (yaln\304\261z DLL'de; imod_mode() ile de)\n  \342\200\242 Panel: SCENE (v8.1): formlar OYUNUN SAHNES\304\260NDE \342\200\224 lpd3d gibi cihaz i\305\237aret\303\247isi\n    bulunur (exe importu + exe-desen taramas\304\261), EndScene kancas\304\261yla oyunun KEND\304\260\n    cihaz\304\261nda \303\247izilir (D3D8/D3D9; Metin2 = D3D8) \342\200\224 k\304\261rm\304\261z\304\261 kutu tekni\304\237i (mt2hook v2.4)\n  \342\200\242 Elle kontrol: imod_start() / imod_stop() / imod_toggle() (GetProcAddress)\n  \342\200\242 v8.4: DLL \303\274retimi SE\303\207\304\260L\304\260 DX ile (dx8/dx9/dx10/dx11/dx12) \342\200\224 dx8 = Metin2 native:\n    kendi D3D8 \303\247izeri (d3d8.dll dinamik) + sahne kancas\304\261; MEGA her DX'i kendi klas\303\266r\303\274ne derler\n  \342\200\242 fonts/ klas\303\266r\303\274n\303\274 DLL'in yan\304\261na kopyalay\304\261n\nPanel: VAR/YOK ayar\304\261 DLL'de de ge\303\247erlidir (v7.8)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
         }
         ToolbarSep();
         ImGui::Text("%s | %s | motor: %s | \303\274retim: %s",
@@ -1969,11 +2536,12 @@ void Draw(EditorState* es, ImGuiIO& io) {
 
     // diyaloglar
     if (s_genDialog) DrawGenDialog();
+    if (s_buildOpen) DrawBuildPanel(io.DisplaySize);   // v8.2: Derleme Merkezi
     if (s_newProjOpen) DrawNewProjectDialog(es);
     if (s_projectsOpen) DrawProjectsDialog(es);
     if (s_aboutOpen) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f - 260, io.DisplaySize.y * 0.5f - 140), ImGuiCond_FirstUseEver);
-        ImGui::Begin("Hakk\304\261nda", &s_aboutOpen, ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin(kDlgAbout, &s_aboutOpen, ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextUnformatted("IMGUI GOD SSS TIER v1.0");
         ImGui::TextUnformatted("M2GodWin32 Faz 2.13 evreninin ImGui d\303\266n\303\274\305\237\303\274m\303\274.");
         ImGui::TextUnformatted("Edit\303\266r: ImGui (WYSIWYG canvas) + se\303\247ilebilir D3D motoru.");
@@ -1981,6 +2549,28 @@ void Draw(EditorState* es, ImGuiIO& io) {
         ImGui::TextUnformatted("Temalar: ImGui Dark/Light/Classic + GOD OPS / Midnight Steel / Ammo Tan.");
         ImGui::TextUnformatted("(Ruby/Yellow/Purple Graphite Win32API'ye \303\266zeldi — bilin\303\247li olarak YOK.)");
         ImGui::End();
+    }
+
+    // ---- v8.3: DİYALOG Z-SIRASI DÜZELTMESİ ----
+    // canvas her karede tasarım formunu görüntü yığınının en önüne taşır (form,
+    // canvas zeminini ve panelleri örtmesin diye). Diyalog pencereleri önceki
+    // karelerde oluşturulduğu için formun ALTINDA kalırdı → "Derleme Merkezi
+    // formun arkasında kalıyor, tıklanamıyor". Kare sonunda AÇIK DİYALOĞU
+    // (birden fazlaysa en son gönderilen) yığının en önüne geri taşıyarak
+    // diyaloğun daima formun üstünde ve TIKLANABİLİR kalmasını garantile.
+    // Kullanıcı forma tıklayıp odayı forma kapsa bile sonraki karede panel
+    // yeniden öne gelir (bu çağrı kare SONUNDA çalıştığı için her zaman kazanır).
+    // Açık POPUP varken taşıma YAPILMAZ — panelin combo açılır listesi diyalogun
+    // üstünde kalmalı (canvas'taki popup guard'ı ile aynı mantık).
+    if (AnyDialogOpen()
+        && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        ImGuiWindow* dw = nullptr;
+        if      (s_buildOpen)    dw = ImGui::FindWindowByName(kDlgBuild);
+        else if (s_genDialog)    dw = ImGui::FindWindowByName(kDlgGen);
+        else if (s_newProjOpen)  dw = ImGui::FindWindowByName(kDlgNewProj);
+        else if (s_projectsOpen) dw = ImGui::FindWindowByName(kDlgProjects);
+        else                     dw = ImGui::FindWindowByName(kDlgAbout);
+        if (dw) ImGui::BringWindowToDisplayFront(dw);
     }
 
     HandleShortcuts(io);

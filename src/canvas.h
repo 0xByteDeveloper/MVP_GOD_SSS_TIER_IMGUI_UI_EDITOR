@@ -45,4 +45,9 @@ ImVec2 CtrlAbsPos(const Ctrl* c);
 void GetFormRect(float* x, float* y, float* w, float* h);          // tasarım formunun gerçek dikdörtgeni
 bool ObjRectOf(const std::string& name, float* x, float* y, float* w, float* h);   // nesnenin gerçek dikdörtgeni
 
+// v8.3 — tasarım formunun ImGui PENCERE adı (başlık = Text prop'u).
+// z-sırası testlerinde (Derleme Merkezi formun üstünde mi?) ImGui::FindWindowByName
+// ile aranan isim — canvas içi başlık hesabıyla birebir aynı kalır.
+const char* FormWindowTitle();
+
 } // namespace canvas

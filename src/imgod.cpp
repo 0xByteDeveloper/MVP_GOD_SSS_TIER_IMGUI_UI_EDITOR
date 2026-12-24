@@ -195,6 +195,7 @@ const char* BackendNameA(EditorBackend b) {
     case EditorBackend::DX10: return "DirectX 10";
     case EditorBackend::DX12: return "DirectX 12";
     case EditorBackend::OPENGL3: return "OpenGL 3";
+    case EditorBackend::DX8:  return "DirectX 8";   // v8.4: yalnız DLL üretimi
     }
     return "?";
 }
@@ -205,6 +206,7 @@ const char* BackendIdA(EditorBackend b) {
     case EditorBackend::DX10: return "dx10";
     case EditorBackend::DX12: return "dx12";
     case EditorBackend::OPENGL3: return "opengl3";
+    case EditorBackend::DX8:  return "dx8";         // v8.4
     }
     return "?";
 }

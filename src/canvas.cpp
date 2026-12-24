@@ -42,6 +42,7 @@ static std::vector<Ctrl*> s_dragRoots;
 //  durum
 static ImVec2 s_canvasMin, s_canvasMax;
 static bool   s_hostHovered = false;      // canvas alanı hover (form dahil değil)
+static std::string s_formTitle = "Form1";   // v8.3: FormWindowTitle() için
 
 // rubber band (toplu seçim)
 static bool   s_band = false;
@@ -920,6 +921,7 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     // ================= 2) tasarlanan form — ÜRETİM temasıyla =================
     std::string title = m.formProps.count("Text") ? m.formProps["Text"] : "Form1";
     if (title.empty()) title = "Form1";   // boş başlık → ImGui assert; daima dolu
+    s_formTitle = title;                   // v8.3: z-sırası test kancası (FormWindowTitle)
     // v7.6 — X ile kapatılan form: yüzeyde çizilmez (Formlar panelinden tıklayınca
     // yeniden açılır). Forma/projeye zarar gelmez — yalnız tasarım görünümü.
     if (forms::Active() && forms::Active()->viewClosed) {
@@ -1020,10 +1022,16 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         // Form her zaman canvas zemininin ÜSTÜNDE render edilsin:
         // ImGui pencere z-sırası odak/oluşturma sırasına göredir — formu
         // görüntü yığınının en öne taşı (host ızgarası/paneller örtmesin).
-        // DİKKAT: AÇIK POPUP varken taşıma YAPILMAZ — aksi halde bağlam menüsü
+        // DİKKAT 1: AÇIK POPUP varken taşıma YAPILMAZ — aksi halde bağlam menüsü
         // formun ARKASINA girip yarı görünür kalırdı (z-sırası hatası).
+        // DİKKAT 2 (v8.3): EDİTÖR DİYALOĞU açıkken de taşıma YAPILMAZ — form her
+        // karede yığının en önüne alınınca Derleme Merkezi gibi diyaloglar formun
+        // ARKASINDA kalıp tıklanamıyordu ("formun arkasında kalıyor, tıklanmıyor").
+        // Diyalog açıkken canvas taşımayı askıya alır; ui_editor da açık diyaloğu
+        // kare sonunda kendisi en öne taşır (çifte güvence).
         if (ImGuiWindow* fwz = ImGui::FindWindowByName(title.c_str())) {
-            if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+            if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)
+                && !ui_editor::AnyDialogOpen())
                 ImGui::BringWindowToDisplayFront(fwz);
         }
 
@@ -1440,5 +1448,10 @@ bool ObjRectOf(const std::string& name, float* x, float* y, float* w, float* h) 
     }
     return false;
 }
+// v8.3 — tasarım formunun ImGui pencere adı (z-sırası testi: Derleme Merkezi
+// bu pencerenin ÜSTÜNDE mi?). Başlık her kare s_formTitle'a yazılır — form
+// yüzeyde kapalıysa bile son bilinen ad kalır (pencere o an yoktur, test
+// "bulunamadı" raporlar ve bu doğru davranıştır).
+const char* FormWindowTitle() { return s_formTitle.c_str(); }
 
 } // namespace canvas

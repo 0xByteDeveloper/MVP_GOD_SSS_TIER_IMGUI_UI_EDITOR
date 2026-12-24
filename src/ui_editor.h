@@ -39,4 +39,10 @@ std::string SaveDlg(const char* title, const char* filter, const char* defExt);
 // editör küreselleri
 extern bool g_showToolbox, g_showCodetree, g_showForms, g_showProps;
 
+// v8.3 — herhangi bir editör DİYALOG penceresi açık mı?
+// (Derleme Merkezi, Kod Üret, Yeni Proje, Projelerim, Hakkında)
+// canvas bu bilgiyle "tasarım formunu her karede en öne taşı" davranışını
+// askıya alır — yoksa diyaloglar formun arkasında kalıp TIKLANAMAZDI.
+bool AnyDialogOpen();
+
 } // namespace ui_editor

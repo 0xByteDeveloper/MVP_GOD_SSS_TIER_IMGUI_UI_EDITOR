@@ -1,4 +1,4 @@
-# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu (v7)
+# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.7)
 
 M2GodWin32 Faz 2.30 evreninin **saf Dear ImGui** dönüşümü: WYSIWYG form tasarımcısı +
 kod üreticisi + **Proje Yöneticisi**. Editör tamamen ImGui ile çizilir; ürettiği projeler
@@ -55,11 +55,19 @@ formda bir şeye tıkladığımda VS2019 açılsın."*
 ## Çalıştırma
 - `Bin/imgod_editor_x64.exe` — hazır derlenmiş x64 editör (DX11; `--backend dx9|dx10|opengl3`)
 - Kaynaktan: `./build.sh` (x86_64-w64-mingw32-g++-posix) → `Bin/imgod_editor_x64.exe`
-- Kaynak modüller: `imgod json catalog model forms theme vsint sdkint projmgr codegen
-  ui_editor canvas props objstyle editor_main` (v7 yenileri: **sdkint**, **projmgr**)
+- Kaynak modüller: `imgod json catalog model forms theme vsint sdkint projmgr buildint codegen
+  ui_editor canvas props objstyle editor_main` (v8.2 yenisi: **buildint** — Derleme Merkezi)
 
 ## Test paketi
-`cd tests && ./run_tests.sh` (Wine + Xvfb altında; **15 senaryo / 106 doğrulama — hepsi PASS**)
+`cd tests && ./run_tests.sh` (Wine + Xvfb altında; **19 senaryo / 147 doğrulama — hepsi PASS**)
+- TEST 20 (v8.3): Diyalog z-sırası e2e — `tests/run_v83_only.sh` + `test_v83_z.txt`:
+  RED (düzeltsiz) derlemede `order=0` + form-örtüşme bölgesindeki tık FORM tarafından
+  yutulur; GREEN (v8.3) derlemede `order=1` + tık panelE ulaşır (`bit=x64`) + Xvfb
+  ekran görüntüsüyle görsel doğrulama (`x11snap` — uygulama içi GDI BitBlt Wine+DX11'de
+  siyah çıkar). `buildz/buildclick/buildsel` selftest kancaları.
+- TEST 18/19 (v8.2): Derleme Merkezi e2e — DERLE/TOPLU(4)/MEGA(20)/DLL-mega(4)/İPTAL/
+  hata senaryosu; sahte MSBuild (`IMOD_FAKE_MSBUILD=fakebuild.cmd`) çıktı dosyası yaratır,
+  log'a vcxproj backend satırını basar (DX geçişlerinin dosyalara İŞLENDİĞİNİN kanıtı).
 - TEST 15 (v7): SDK otomatik kurulumu, VS2019+VS2022 üretimi, `$(ImGuiSdkRoot)` include/lib
   yolları, filters, Forms.info, kopya-olmayan referans modu, geçmiş JSON'u ve üretilen
   projenin **MinGW ile SDK'dan derlenip çalışması** (exe Wine altında ekran görüntüsüyle doğrulandı).
@@ -74,13 +82,96 @@ src/vsint.{h,cpp}     +vswhere keşfi (2017/2019/2022) + devenv başlatma + Proj
 src/codegen.cpp       SDK-referanslı .vcxproj/.filters/.sln (v141/v142/v143) + %s güvenli metin
 src/ui_editor.cpp     Başlangıç ekranı v7 (yeni proje + Projelerim) + Proje menüsü + F7/Ctrl+Shift+N/P
 imgui/                Resmî Dear ImGui 1.91.8 (çekirdek + TÜM backend'ler — SDK kurulum kaynağı)
-tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2/v7.3) + make_sdk.cpp
+tests/                17 Wine senaryosu + mantık testleri (v7..v8.4) + make_sdk.cpp
+                      test_v84_logic.cpp: MEGA klasör yapısı + backend başlı DLL üretimi (71 doğrulama)
+                      v84_compile_dlls.sh: üretilen 5 DX × x64/x86 DLL'leri MinGW ile derler
+                      run_v84_only.sh: MEGA e2e (Wine) — 20 iş + klasör yapısı (28 doğrulama)
+                      test_v85_logic.cpp: sahne çöküş düzeltmesi doğrulamaları (28 kontrol)
                       test_v73_logic.cpp: form geçişi API + fw göçü/koruma (38 doğrulama)
                       test_v73_e2e.cpp / test_v73_migrate.cpp: gerçek SDK + gerçek proje
                       ile uçtan uca üretim + MinGW derlemesi (bağımsız çalıştırılır)
 ```
 
 ## Sürüm notları
+- v8.5: **SAHNE ÇÖKÜŞÜ DÜZELTMESİ** (kullanıcı: "panel=scene iken hep crash yedik —
+  mt2hook kırmızı kutu çalışıyor, bu sistemi kullan"). mt2hook v2.4 (kanıtlanmış) ile
+  ImGui DLL'i arasındaki 4 fark kapatıldı:
+  1) **Oyun penceresi alt sınıfı KALDIRILDI** (en güçlü çöküş kaynağı): v8.1-v8.4
+     `SetWindowLongPtrW(GWLP_WNDPROC)` + `ImGui_ImplWin32_WndProcHandler` kullanıyordu —
+     konağın pencere thread'i ile render thread'i farklıysa ImGui bağlamına iki thread'den
+     eşzamanlı erişim = yığın bozulması. mt2hook'ta alt sınıf yok. v8.5 girdi:
+     GetAsyncKeyState yoklaması (fare/tuşlar/kenar algılama + ToUnicode karakter) +
+     tekerlek için KENDİ gizli penceresinde RAW INPUT (RIDEV_INPUTSINK, izlemeci;
+     deltalar atomik sayaçta birikir — ImGui'e yalnız oyun thread'i dokunur).
+  2) **Probe (mini cihaz) default KAPALI** (`IMOD_SCENE_PROBE=1` ile açılır): oyun
+     render ederken başka thread'den D3D cihazı yaratmak sarmalayıcı d3d8.dll'lerde
+     yarış. Bilinen yol tablosu (metin2client.exe+0x47EB34, metin2clientaa.exe
+     +0x280C8C — GfxApiFinder v1.4 doğrulaması) + exe-desen tarama ikisi de SALT OKUMA.
+  3) **Get* hr-kontrollü geri koyma**: PUREDEVICE'de GetRenderState/GetTexture/...
+     INVALIDCALL olur ve çıkış değişkenine DOKUNMAZ — başarısız okunan durumu geri
+     koymak (özellikle SetTexture(çöp_işaretçi)) çöşerdi. Yalnız D3D_OK alınanlar
+     geri konur; GetTexture referansı da düzgün bırakılır (v8.1'de her karede
+     doku referansı sızıyordu).
+  4) **DrawPrimitiveUP parçalı** (8192 üçgen/dilim): D3D8'in çağrı başına üçgen
+     sınırı (65535) — geniş ImGui kareleri sarmalayıcılarda çökertiyordu.
+  Ek: minimize'da kare atlama (DisplaySize=0 koruması); sahne modundan düşüşte
+  pencere cihazını yalnız render thread kurar. Sahne e2e (Wine, Metin2 bellek
+  simülasyonu — heap vtable + bilinen yol + yemeler): 63/63 PASS (formlar sahnede,
+  F9 çift yönlü, INSERT, bekçi, canlılık). fw=11 → 12 (eski projeler otomatik alır).
+- v8.4: **MEGA DERLE KLASÖR YAPISI + BACKEND BAŞLI DLL ÜRETİMİ + DX8** (kullanıcı:
+  "Mega'da Release\dx8\ImguimDemo.dll, Release\dx9\... Release\dx12\... aynısı
+  Debug için — hem Debug hem Release derlenecek").
+  1) **MEGA artık her DX'i KENDİ klasörüne derler** (MSBuild `-p:OutDir`):
+     `<sln>\Release\dx8\Ad.dll ... <sln>\Release\dx12\Ad.dll` + aynısı `Debug\`
+     altında (x86 = ana klasör — Metin2 enjeksiyonu; x64 = `\x64` alt klasörü).
+     DLL mega = dx8..dx12 (20 iş), EXE mega = dx9..dx12+opengl3 (20 iş); v8.2'deki
+     "DLL'de mega 4'e iner" kısıtı KALKTI. OutDir tırnak kaçışı Windows arg
+     ayrıştırıcısına göre çift tersbölüştürle gönderilir.
+  2) **DLL üretimi seçili DX'i kullanır** ("hep DX11" kısıtı kalktı): dx9/dx10/dx11/dx12
+     imgui backend'leriyle (pencere başına cihaz/zincir; dx12 = InitInfo API + flip
+     modeli + pencere başına komut altyapısı), **dx8 = dllmain içine gömülü ÖZEL
+     sabit-işlev D3D8 çizere** (ImGui'nin DX8 backend'i yok; d3d8.h modern Windows
+     SDK'da bulunmadığından d3d8.dll DİNAMİK yüklenir, vtable ABI slotları resmi
+     d3d8.h'den doğrulandı — mt2hook v2.4 + sahne bloğu tekniği).
+  3) Sahne bloğu (Panel: SCENE) tüm varyantlarda değişmez: oyunun motorunu otomatik
+     bulur (D3D8/D3D9) — Metin2'de formlar oyunun KENDİ cihazında çizilir.
+  4) SDK modunda imgui_impl_* başlık include'ları düz adla çözülür (önek sıyırma —
+     kullanıcı projeleri v7.7'den beri böyle derleniyordu; şablon ile SDK yerleşimi
+     hizaya getirildi). MAIN-SIG fw=10 → 11 (eski projeler otomatik yeni şablonu alır).
+  Testler: mantık 71 yeni + 51 v82 (güncellendi) + eski sürümler yeşil; üretilen
+  10 DLL varyantı (5 DX × x64/x86) + 10 SCENE varyantı MinGW ile DERLENDİ; e2e
+  (Wine, sahte MSBuild): 20 iş 20 OK + 20 çıktı dosyası kullanıcının alıntıladığı
+  klasörlerde + -p:OutDir komut satırında + DX geri dönüşü (28/28). v8.3 z-sırası
+  regresyonu 4/4 yeşil.
+- v8.3: **DİYALOG Z-SIRASI DÜZELTMESİ** (kullanıcı: "derleme merkezi imgui editordeki
+  formun arkasında kalıyor tıklanmıyo") — canvas her karede tasarım formunu görüntü
+  yığınının en önüne taşıdığı için Derleme Merkezi gibi diyaloglar formun ARKASINDA
+  kalıp tıklanamıyordu. İki katmanlı çözüm: (1) canvas, diyalog açıkken formu öne
+  taşımayı askıya alır; (2) kare sonunda açık diyaloğu en öne taşıyan guard (forma
+  tıklansa bile panel kaçmaz). TÜM diyaloglar kapsamda (Kod Üret, Projelerim, Yeni
+  Proje, Hakkında). Red/green e2e kanıt: RED'de order=0 + form-örtüşme tıkı yutuldu;
+  GREEN'de order=1 + tık panelE ulaştı (bit=x64) + görsel doğrulama. v8.2 derleme
+  akışları 20/20 regresyondan geçti.
+- v8.0: **Panel: SCENE — formlar OYUNUN SAHNESİNDE (lpd3d gibi sahne yüklemesi)**
+  (kullanıcı: "panelde scene mod olacak — lpd3d gibi sahne yüklemesi yani").
+  "Proje: DLL" iken panel değeri artık ÜÇ durumlu: **VAR → YOK → SCENE** (düğme
+  tıklamayla döngü yapar; EXE'de SCENE yok — oyun süreci olmadığı için anlamsız).
+  SCENE'de üretilen DLL, oyuna enjekte edilince:
+  - **API tespiti**: yüklü grafik DLL'leri + OYUN EXE İÇAAT TABLOSU (statik
+    import = KESİN kanıt) → D3D8/D3D9 (Metin2 = D3D8) — GfxApiFinder v1.4 yöntemi.
+  - **Cihaz bulma**: oyun exesininin yazılabilir bölgeleri taranır (exe-desen);
+    `[exe+0x...] = IDirect3DDevice8/9*` yolu bulunur; çoklu adayda `[adres-4]`
+    komşusu IDirect3D* (ms_lpd3) olan aday tercih edilir — mt2hook v2.4 bulucusu.
+  - **EndScene vtable kancası** kurulur (kendini onarır); formlar oyunun KENDİ
+    cihazında/sahnesinde çizilir (fixed-function TL — mt2hook "kırmızı kutu"
+    tekniğinin ImGui'li hali). Girdi: oyun penceresi alt sınıflanır.
+  - **F9**: çalışma anında SAHNE ↔ DIŞARIDA (sahne ↔ bağımsız pencereler);
+    **INSERT** her modda gizle/geri aç. `scene.log` DLL'in yanına yazılır
+    (cihaz yolu + kare sayısı; probe çıktısıyla aynı format).
+  - Forms.info'da yeni `PanelScene` anahtarı; fw=9 göçü: eski DLL projeleri
+    ilk senkronda otomatik sahne kodunu alır. Test: 64-bit D3D8 oyunu +
+    enjeksiyon → 16/16 doğrulama (cihaz yolu, sahne içi çizim, F9/INSERT,
+    çökme yok) + VAR/YOK regresyonları 18/18.
 - v7.9: **F9 = Panel VAR ↔ YOK ÇALIŞMA ANINDA** (kullanıcı: "çifte özellik — F9'a
   basınca panel yok gibi olsun, tekrar basınca panel var") — YALNIZ DLL üretiminde:
   VAR'dayken F9 → formlar OYUN penceresinden KOPAR (bağımsız pencere, dışarı taşınabilir);
@@ -110,6 +201,124 @@ tests/                17 Wine senaryosu + mantık testleri (v7/v7.1/v7.2/v7.3) +
 - v7.1: otomatik senkron + çift tık → işleyiciye git + gövde koruma
 - v7: proje oluşturucu + geçmiş + imgui_sdk referans modu
 - v6: TextBox dikey boyut, groupbox reparent/kırpma, etiket gizleme (önceki README'ler zip içinde)
+
+## v8.7 — SAHNE FONT ÇÖKÜŞÜ KÖK-NEDEN DÜZELTMESİ: UnlockRect ABİ'si (Level parametresi)
+
+Kullanıcı senaryosu: *"imgod_editor_x64.exe ile yaptığım imguim çökmedi ama hatalı açıldı —
+formlar oyunda GÖRÜNMÜYOR; el yapımı zip ise çalışıyor"* + injector.log kanıtı:
+`CRASH 0xC0000005 ip=d3d8.dll+0x2E6CD asama=font-kurulum`.
+
+**Kök neden:** `IDirect3DTexture8::UnlockRect(UINT Level)` ABİ'si this+Level = 2
+parametredir; sahne font kurulumu v8.4'ten beri YALNIZ `this` gönderiyordu.
+x86 stdcall'da d3d8 `ret 8` yapar (biz 4 bayt itmişiz) → ESP +4 kayar VE d3d8
+yığından ÇÖP Level okur → **d3d8.dll içinde erişim ihlali**. MSVC x86
+Release (FPO + LTCG) derlemesinde ÖLÜMCÜL; GCC/EBP-çerçeveli derlemede
+sessizce kapanan mayın (bu yüzden el yapımı MinGW DLL'i çalışıyordu!);
+x64'te argümanlar register'dan geçtiği için görünmezdi.
+
+**Düzeltme:** `UnlockRect(tex, 0)` — Level=0. Sahne yolu (ScEnsureFont)
+düzeltildi; pencere modu dx8 yolu zaten doğruydu. Diğer 19 vtable çağrısı
+tek tek denetlendi — başka eksik argüman yok. fw=14 imzası (eski projeler
+açılınca şablon otomatik yenilenir). Doğrulama: v8.7 mantık testleri
+(24/24), i686 makine kodu analizi, Wine D3D8 e2e (GCC+clang x64).
+
+## v8.3 — DİYALOG Z-SIRASI DÜZELTMESİ: Derleme Merkezi artık formun ÜSTÜNDE ve TIKLANABİLİR
+
+Kullanıcı hatası: *"derleme merkezi imgui editordeki formun arkasında kalıyor tıklanmıyo"*
+
+**Kök neden:** canvas, tasarım formunu (Form1) her karede ImGui görüntü yığınının
+EN ÖNÜNE taşıyordu (`BringWindowToDisplayFront` — form, canvas zeminini ve panelleri
+örtmesin diye). Diyalog pencereleri (Derleme Merkezi, Kod Üret, Projelerim...) önceki
+karelerde oluşturulduğu için `g.Windows` dizisinde formun ARKASINDA kalıyordu →
+form diyaloğun ÜSTÜNE çiziliyor ve ImGui hit-test'i (önden-arkaya) tıklamaları
+diyalog yerine FORMA veriyordu: panel görünüyordu ama tıklanamıyordu.
+
+**Çözüm (iki katmanlı — çifte güvence):**
+1. **canvas:** bir editör diyaloğu açıkken (`ui_editor::AnyDialogOpen()`) formu öne
+   taşımayı ASKIYA alır (açık popup guard'ı ile aynı mantık).
+2. **ui_editor:** kare sonunda AÇIK DİYALOĞU her durumda yığının en önüne geri taşır —
+   kullanıcı forma tıklayıp odayı forma kapsa bile panel bir sonraki karede yeniden
+   öne gelir. Pencere adları tek yerden tanımlı (`kDlgBuild/kDlgGen/...`) —
+   `FindWindowByName` aramalarıyla birebir eşleşir.
+
+**Kapsam:** Derleme Merkezi (v8.3) · Kod Üret — Ayarlar · Yeni Proje Olustur ·
+Projelerim — Gecmis · Hakkında — tüm diyaloglar artık daima formun üstünde.
+Combo açılır listeleri (popup) diyaloğun üstünlüğü korunur (popup guard).
+
+**Kanıt (red/green e2e — `tests/run_v83_only.sh`, `test_v83_z.txt`):**
+- RED (düzeltsiz derleme): `order=0` — panel formun arkasında; formun KAPLADIĞI
+  bölgedeki x64 radyosuna gönderilen GERÇEK fare tıkı form tarafından yutuldu
+  (`bit=x86` kaldı) — hatanın birebir yeniden üretimi.
+- GREEN (v8.3): `order=1` (panel üstte, 2. ölçümde de) + tık panelE ulaştı
+  (`bit=x64` döndü) + ekran görüntüsünde panel formun üstünde çizildi (görsel
+  doğrulama). Ölçüm: form=(306,87) 430×460, panel=(446,193) 780×560,
+  x64 radyo=(563,270) — formun İÇİNDE; tık yine de panelE gitti.
+- Yeni selftest kancaları: `buildz` (z-sırası + dikdörtgen dökümü), `buildclick`
+  (form-örtüşme bölgesindeki radyo düğümüne gerçek Win32 tık), `buildsel`.
+- v8.2 regresyonu: 20/20 GEÇTİ (DERLE/TOPLU/MEGA/İPTAL/HATA akışları değişmedi).
+
+## v8.2 — DERLEME MERKEZİ: editörden VS2019/MSBuild ile derleme (Derle / Toplu / Mega)
+
+Kullanıcı talebi: *"imgui editorde derle ye basınca = vs2019 da derleyebilme, editorde
+derleme biti (x64 , x86) ve derleme tipi (release , debug) olacak seçime göre derleyecek,
+dx seçimi de olacak, toplu derle dersem x64 bit x32 bit release debug şeklinde derlicek,
+mega derle ye basarsam tüm dx sürümlerinde tek tek hepsini ve toplu şeklinde."*
+
+**Açılış:** araç çubuğu **Derle** düğmesi · menü *Proje → Derleme Merkezi (F8)*
+
+1. **SEÇİMLER — Derleme Merkezi panelinde:**
+   - **Bit:** `x64 (64-bit)` / `x86 (32-bit)` radio düğmeleri
+   - **Tip:** `Release` / `Debug`
+   - **DX:** DirectX 11 / 9 / 10 / 12 / OpenGL 3 combo'su (Üret diyaloğuyla AYNI ayar —
+     tek kaynak; seçim üretilen projenin motorunu belirler)
+   - Panel üstünde: bulunan **MSBuild yolu** (VS yılına göre: 2019 → 16.x) + *Yenile*,
+     aktif proje bilgisi (ad + EXE/DLL hedefi + v141/v142/v143 araç takımı)
+2. **DERLE** — seçili bit × tip × DX → **1 derleme**. Önce aktif proje otomatik
+   senkronlanır (tasarım → kod), sonra MSBuild çalışır:
+   `MSBuild.exe "<Ad>.sln" -p:Configuration=<tip> -p:Platform=<x64|x86> -m -v:m -nologo -nr:false`
+3. **TOPLU DERLE (4)** — seçili DX için `Release|x64 · Release|x86 · Debug|x64 · Debug|x86`
+4. **MEGA DERLE (5 DX × 4 = 20)** — TÜM DX sürümleri (DX11 → DX9 → DX10 → DX12 → OpenGL3),
+   her DX için proje O backend ile yeniden üretilir + 4'lü toplu derleme. Bitince
+   kullanıcının DX seçimine geri dönülüp proje son kez o seçimle tazelenir.
+   - DLL modunda üretim DX'i sabitler (`imgui_impl_dx11` + `dllmain.cpp` — DLL kendi
+     cihazını kurar) → mega derleme otomatik **4 işe iner** ve panel bunu bildirir.
+5. **Kuyruk & izleme (thread YOK — kare-başı durum makinesi):**
+   - MSBuild kendi sürecinde çalışır; çıktı borusundan **canlı log** (son ~40 satır) panele
+     akar + `<proje>/build_logs/build_<dx>_<bit>_<tip>_<zaman>.log` dosyasına yazılır.
+   - İş listesi: iş başına durum (`[OK]/[HATA]/[SENK]/[İPT]`), süre, hata/uyarı sayısı,
+     **çıktı dosyası yolu** (MSBuild varsayılan OutDir çözümlenir: x64 → `<sln>\x64\<Cfg>\`,
+     x86 → `<sln>\<Cfg>\`), ilerleme çubuğu, **İPTAL** düğmesi (msbuild süreci ölür,
+     `-nr:false` sayesinde artık düğüm kalmaz).
+   - Özet ayrıştırma TR/EN: *"3 Hata" / "2 Error(s)"* + satır içi `error C2065` sayacı.
+6. **MSBuild keşfi:** vswhere → `<VS>\MSBuild\Current\Bin\MSBuild.exe` (VS2017 için
+   `15.0\Bin`) → .NET Framework yedeği. VS yılı Üret/Yeni Proje'deki seçimle eşleşir.
+7. **Selftest kancaları (e2e):** `buildset/buildone/buildtoplu/buildmega/buildwait/
+   buildstate/buildresults/buildcancel/buildmsb/builddx` + `IMOD_FAKE_MSBUILD` ortam
+   değişkeni (sahte MSBuild ile Wine altında uçtan uca doğrulama — TEST 18/19).
+   - Sahte derleyiciye `IMOD_BUILD_OUT/CFG/PLAT/PRJ/DIR` ortam değişkenleri aktarılır;
+     `Bin/fakebuild.cmd` örneklem olarak pakette gelir.
+
+## v8.0 — PANEL: SCENE (SAHNE MODU) — SAHNE YÜKLEYİCİ
+
+1. **Panel: SCENE nedir?**
+   - DLL üretiminde üçüncü panel değeri: formlar OS penceresi olarak DEĞİL,
+     doğrudan OYUNUN 3D SAHNESİNİN İÇİNDE çizilir (oyunun kendi cihazında).
+   - Metin2 senaryosu: D3D8 (exe statik import — kesin kanıt), cihaz yolu
+     `[exe+0x47EB34] = IDirect3DDevice8*` (probe v1.4 çıktısıyla aynı mantık).
+2. **Sahne yükleyici nasıl çalışır?** (dllmain.cpp içinde, v8.0)
+   - Cihaz doğana kadar 500 ms'de bir denenir (en fazla 20 sn — sonra pencere
+     moduna düşer); kurulumda scene.log'a probe formatında satırlar yazılır:
+     `Yüklü grafik DLL'leri`, `Oyun exe importu (KESİN kanıt)`,
+     `[F] aday N: [exe+0x...] (komşu ms_lpd3: EVET)`,
+     `İŞARETÇİ YOLU ... DOĞRULANDI`, `EndScene kancası AKTİF`.
+   - Çizim: her EndScene'de — kaydet/düzenle/çiz/geri koy; D3D8 ve D3D9
+     vtable'ları ABI'den okunur (mt2hook v2.2 stdcall dersi: this yığında).
+   - F9: SAHNE ↔ DIŞARIDA; DX11 cihazı yalnız DIŞARIDA'da gerekir (tembel).
+3. **Editör tarafı**
+   - Panel düğmesi: DLL'de VAR → YOK → SCENE döngüsü (SCENE mor vurgulu);
+     EXE'de VAR ↔ YOK (değişmedi). Forms.info: `PanelScene` (1/0).
+   - Form kodu üretimi: `IMOD::g_app->Floating` çalışma anında sahne/pencere
+     görünümünü değiştirir (F9 ile) — formlar iki görünümlü üretilir.
 
 ## v7.9 — F9 İLE PANEL VAR/YOK ÇALIŞMA ANINDA + ALT-TAB DÜZELTMESİ
 

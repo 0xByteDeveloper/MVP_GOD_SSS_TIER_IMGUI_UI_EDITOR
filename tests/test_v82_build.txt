@@ -1,0 +1,61 @@
+# test_v82_build.txt — v8.2 DERLEME MERKEZİ e2e (sahte MSBuild ile)
+# Ortam: IMOD_FAKE_MSBUILD=fakebuild.cmd (run_tests.sh koşucudan gelir)
+# Akış: proje kur (EXE) → DERLE (tek) → TOPLU (4) → MEGA (20) → DLL'de MEGA (4'e iner)
+#       → EXE'ye dön + MEGA İPTAL → panel ekran görüntüsü → çık
+
+# ---- 0) proje: V82Denem (VS2019, DX11) ----
+projcreate V82Denem 2019 0
+wait 5
+
+# ---- 1) DERLE (tek): x64 + Release + DX11 ----
+buildset 0 0 0
+buildmsb
+buildone
+buildwait 900
+buildstate
+buildresults v82_one.txt
+wait 10
+
+# ---- 2) TOPLU DERLE: x64/x86 x Release/Debug = 4 ----
+buildset 0 0 0
+buildtoplu
+buildwait 1200
+buildstate
+buildresults v82_toplu.txt
+wait 10
+
+# ---- 3) MEGA DERLE (EXE): 5 DX x 4 = 20 ----
+buildset 0 0 0
+buildmega
+buildwait 3000
+buildstate
+buildresults v82_mega.txt
+builddx
+wait 10
+
+# ---- 4) MEGA DERLE (DLL): DX sabit → 4 işe iner ----
+projectdll 1
+wait 20
+buildmega
+buildwait 9000
+buildstate
+buildresults v82_megadll.txt
+wait 10
+
+# ---- 5) İPTAL: EXE'ye dön + mega başlat + erken iptal ----
+projectdll 0
+wait 20
+buildmega
+wait 15
+buildcancel
+wait 20
+buildstate
+buildresults v82_cancel.txt
+
+# ---- 6) panel açık + sonuçlarla ekran görüntüsü ----
+buildopen
+wait 30
+screenshot v82_panel.bmp
+wait 5
+
+quit

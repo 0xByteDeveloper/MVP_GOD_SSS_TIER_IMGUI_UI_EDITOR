@@ -3,10 +3,10 @@
 //  Kullanıcı senaryosu:
 //    "formlar arası geçiş nasıl yapıcam? button1'e ne yazayım?"
 //    A) Global.h API: FormBase::Name + App::Find/ShowForm/HideForm/GotoForm
-//    B) main.cpp: her form Name ile kayıtlı + fw=8 imzası + GotoForm ipucu
+//    B) main.cpp: her form Name ile kayıtlı + fw=13 imzası + GotoForm ipucu
 //    C) Click taslağına gerçek form adıyla geçiş ipucu düşer
 //    D) fw GÖÇÜ: eski main.cpp (fw'siz imza) → ilk Yaz'da yenilenir (Name gelir)
-//    E) fw KORUMA: fw=8 eşleşirse main.cpp kullanıcı düzeniyle DOKUNULMAZ
+//    E) fw KORUMA: fw=13 eşleşirse main.cpp kullanıcı düzeniyle DOKUNULMAZ
 //    F) gövde koruma: VAR olan button1_Click gövdesi durur, ipucu sızamaz
 //  Çalıştır: ./run_logic_tests.sh (veya g++ -std=c++17 -Isrc -Iimgui ...)
 // ============================================================================
@@ -113,10 +113,10 @@ int main() {
     }
 
     // ------------------------------------------------------------------
-    printf("-- B) main.cpp: Name kayıtları + fw=8 + ipucu --\n");
+    printf("-- B) main.cpp: Name kayıtları + fw=12 + ipucu --\n");
     {
         std::string m = Slurp(JoinPathA(pd, "main.cpp"));
-        CHECK(Contains(m, " fw=8"), "MAIN-SIG fw=8 içerir");
+        CHECK(Contains(m, " fw=13"), "MAIN-SIG fw=12 içerir");
         CHECK(Contains(m, "form1.Name = \"Form1\""), "form1.Name atandı");
         CHECK(Contains(m, "form2.Name = \"Form2\""), "form2.Name atandı");
         CHECK(Contains(m, "app.Register(&form1)"), "form1 kayıtlı");
@@ -143,10 +143,10 @@ int main() {
     {
         std::string mainPath = JoinPathA(pd, "main.cpp");
         std::string cur = Slurp(mainPath);
-        // eski dosya üret: fw=8'yi imzadan sil + eski biçim işaret koy
+        // eski dosya üret: fw=13'yi imzadan sil + eski biçim işaret koy
         std::string old = cur;
-        size_t sp = old.find(" fw=8");
-        CHECK(sp != std::string::npos, "fw=8 imzada bulundu (silmek için)");
+        size_t sp = old.find(" fw=13");
+        CHECK(sp != std::string::npos, "fw=13 imzada bulundu (silmek için)");
         if (sp != std::string::npos) old.erase(sp, 5);
         // eski kayıt biçimi: Name satırları yok — temizle (v7.4 satır biçimi:
         // "    form1.Name = \"Form1\";   // GotoForm/ShowForm ada göre bulur")
@@ -160,12 +160,12 @@ int main() {
         EraseLine(old, "    form2.Name = \"Form2\";");
         old += "// ESKI-ISARET\n";
         CHECK(WriteFileTextA(mainPath, old), "eski biçim main.cpp diske yazıldı");
-        CHECK(!Contains(Slurp(mainPath), "fw=8"), "eski dosyada fw=8 yok (doğrulama)");
+        CHECK(!Contains(Slurp(mainPath), "fw=13"), "eski dosyada fw=13 yok (doğrulama)");
         // yeniden senkron → imza tutmaz → yenilenir
         std::string st2, er2;
         CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #2 ok (göç)");
         std::string m = Slurp(mainPath);
-        CHECK(Contains(m, " fw=8"), "göç sonrası fw=8 imza geldi");
+        CHECK(Contains(m, " fw=13"), "göç sonrası fw=13 imza geldi");
         CHECK(Contains(m, "form2.Name = \"Form2\""), "göç sonrası form2.Name geldi");
         CHECK(!Contains(m, "ESKI-ISARET"), "eski dosyanın işareti gitti (tam yenilendi)");
     }
@@ -175,7 +175,7 @@ int main() {
     {
         std::string mainPath = JoinPathA(pd, "main.cpp");
         std::string cur = Slurp(mainPath);
-        CHECK(Contains(cur, " fw=8"), "dosya fw=8'lik (önceki bölüm)");
+        CHECK(Contains(cur, " fw=13"), "dosya fw=13'lik (önceki bölüm)");
         cur += "// KULLANICI-DUZENLEME\n";
         CHECK(WriteFileTextA(mainPath, cur), "kullanıcı düzeni eklendi");
         std::string st3, er3;

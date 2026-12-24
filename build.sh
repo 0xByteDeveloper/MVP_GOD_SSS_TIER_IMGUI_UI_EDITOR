@@ -8,7 +8,7 @@ IMGUI_DIR=${IMGUI_DIR:-./imgui}
 CXXBIN=$DEB/usr/bin/x86_64-w64-mingw32-g++-posix
 OUT=Bin/imgod_editor_x64.exe
 [ "$1" = "debug" ] && OUT=Bin/imgod_editor_dbg.exe
-SRC="src/imgod.cpp src/json.cpp src/catalog.cpp src/model.cpp src/forms.cpp src/theme.cpp src/vsint.cpp src/sdkint.cpp src/projmgr.cpp src/codegen.cpp src/ui_editor.cpp src/canvas.cpp src/props.cpp src/objstyle.cpp src/editor_main.cpp"
+SRC="src/imgod.cpp src/json.cpp src/catalog.cpp src/model.cpp src/forms.cpp src/theme.cpp src/vsint.cpp src/sdkint.cpp src/projmgr.cpp src/buildint.cpp src/codegen.cpp src/ui_editor.cpp src/canvas.cpp src/props.cpp src/objstyle.cpp src/editor_main.cpp"
 IMG="$IMGUI_DIR/imgui.cpp $IMGUI_DIR/imgui_draw.cpp $IMGUI_DIR/imgui_tables.cpp $IMGUI_DIR/imgui_widgets.cpp $IMGUI_DIR/imgui_demo.cpp"
 # v7: resmi SDK yerleşimi — backend'ler imgui/backends/ altında (tam set paketle gelir)
 BACK="$IMGUI_DIR/backends/imgui_impl_win32.cpp $IMGUI_DIR/backends/imgui_impl_dx11.cpp $IMGUI_DIR/backends/imgui_impl_dx9.cpp $IMGUI_DIR/backends/imgui_impl_dx10.cpp $IMGUI_DIR/backends/imgui_impl_opengl3.cpp"

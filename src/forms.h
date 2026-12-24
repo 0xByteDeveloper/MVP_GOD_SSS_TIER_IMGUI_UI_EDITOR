@@ -42,6 +42,8 @@ void SetStartupForm(const std::string& name);  // yalnız varolan forma işaretl
 int  StartupIndex();                           // açılış formunun indeksi (varsayılan 0)
 bool PanelApp();                               // v7.5: true = "Panel: VAR" (uygulama 'IMOD — Uygulama' konak penceresinde) / false = "Panel: YOK" (form kendi çerçevesiz penceresinde)
 void SetPanelApp(bool on);                     // Forms.info'da kalıcı (PanelVar anahtarı)
+bool PanelScene();                            // v8.0: true = "Panel: SCENE" (DLL'de: formlar OYUNUN SAHNESİNDE — lpd3d gibi cihaz bulma + EndScene kancası)
+void SetPanelScene(bool on);                   // Forms.info'da kalıcı (PanelScene anahtarı)
 
 // v7.7 — "Proje: EXE / DLL" üretim hedefi (araç çubuğu düğmesi)
 //   EXE (varsayılan) : normal wWinMain uygulaması

@@ -1,0 +1,37 @@
+# test_v83_z.txt — v8.3 DİYALOG Z-SIRASI e2e ("Derleme Merkezi formun
+# arkasında kalıyor, tıklanmıyor" hatasının düzeltme testi)
+# Akış: proje kur (form görünür olsun) → Derleme Merkezi'ni aç →
+#   1) buildz  : panel, tasarım formunun ÜSTÜNDE mi? (g.Windows sırası)
+#   2) buildclick : bit önce x86 yapılır, sonra FORMUN KAPLADIĞI bölgedeki
+#      x64 radyosuna GERÇEK fare tıklaması — düzeltme öncesi bu tık formu
+#      seçerdi (panel arkada); düzeltme sonrası tık panelE ulaşır → bit=x64
+#   3) screenshot : görsel kanıt (panel formun üstünde çizilmeli)
+
+# ---- 0) proje: V83Zemin (form = Form1, canvas'ta görünür) ----
+projcreate V83Zemin 2019 0
+wait 8
+
+# ---- 1) paneli aç; bit'i x86'a ÇEVİR (tık hedefi x64 radyosu) ----
+buildset 1 0 0
+buildopen
+wait 15
+
+# ---- 2) z-sırası: panel formun üstünde mi? + dikdörtgen dökümü ----
+buildz v83_z.txt
+wait 5
+
+# ---- 3) etkileşim: x64 radyosuna tıkla (formun örtüştüğü bölge!) ----
+buildclick
+wait 15
+buildsel
+statusfile v83_click.txt
+wait 5
+
+# ---- 4) kalıcılık: z-sırası bozulmuyor mu (2. ölçüm) ----
+buildz v83_z2.txt
+
+# ---- 5) görsel kanıt: editörü panel AÇIK tut — koşucu x11snap ile
+# Xvfb kökünü yakalar (uygulama içi GDI BitBlt, Wine+DX11 altında siyah
+# çıkar; önceki oturumlarda da x11snap kullanılmıştı) ----
+wait 900
+quit

@@ -3,7 +3,7 @@
 //  2) DLL üretimi: dllmain.cpp (DllMain, imod_start/stop/toggle, ExitProcess YOK,
 //     v7.7 temizlik sırası), vcxproj DynamicLibrary, mingw -shared, README
 //  3) EXE üretimi: main.cpp kapanış çöküşü düzeltmesi (dying bayrağı +
-//     DestroyWindow → DestroyContext sırası), fw=8 imzası
+//     DestroyWindow → DestroyContext sırası), fw=13 imzası
 //  4) EXE↔DLL geçişi: karşıt dosya projede kalmaz
 //  5) SlnTitleEq: "zaten açık" eşleşme kuralları
 #include "../src/imgod.h"
@@ -101,7 +101,7 @@ int main() {
     ck("dllmain: Form2 kayıtlı (ShowForm 'Form2' çalışır)", Has(dllMain, "form2.Name = \"Form2\""));
     ck("dllmain: kendi penceresi mimarisi (HostFrame)", Has(dllMain, "app.HostFrame = HostFrameCB"));
     ck("dllmain: v7.7 temizlik sırası (dying → DestroyWindow → DestroyContext)",
-       Has(dllMain, "hh->dying = true") && Has(dllMain, "// 1) PENCERE") && Has(dllMain, "// 2) IMGUI BAĞLAMI"));
+       Has(dllMain, "hh->dying = true") && Has(dllMain, "// 1) PENCERE") && Has(dllMain, "// 3) IMGUI BAĞLAMI"));
     ck("dllmain: açılış formu Form1", Has(dllMain, "Form1 form1;"));
     std::string vcx = JoinPathA(pd, "DllProje.vcxproj");
     ck("vcxproj: DynamicLibrary", Has(vcx, "<ConfigurationType>DynamicLibrary</ConfigurationType>"));
@@ -126,7 +126,7 @@ int main() {
     std::string mc = JoinPathA(pd, "main.cpp");
     std::string mcTxt;
     ReadFileTextA(mc, mcTxt);
-    ck("main.cpp: fw=8 imzası (v7.7 şablon yenilenir)", Has(mc, "fw=8"));
+    ck("main.cpp: fw=13 imzası (v7.7 şablon yenilenir)", Has(mc, "fw=13"));
     ck("main.cpp: kind=exe imzası", Has(mc, "kind=exe"));
     ck("main.cpp: dying bayrağı", Has(mc, "bool dying = false"));
     ck("main.cpp: WndProc dying koruması", Has(mc, "bool _skip = (hh && hh->dying);"));
@@ -138,7 +138,7 @@ int main() {
     ck("vcxproj: tekrar Application", Has(vcx, "<ConfigurationType>Application</ConfigurationType>"));
     ck("vcxproj: main.cpp kaynakta", Has(vcx, "<ClCompile Include=\"main.cpp\" />"));
 
-    printf("== 4) Panel: VAR exe (fw=8 yenileme) ==\n");
+    printf("== 4) Panel: VAR exe (fw=12 yenileme) ==\n");
     forms::SetPanelApp(true);
     {
         std::string st, er;
