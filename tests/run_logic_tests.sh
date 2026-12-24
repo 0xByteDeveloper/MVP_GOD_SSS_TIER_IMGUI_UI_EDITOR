@@ -31,3 +31,18 @@ if [ -f tests/test_v74_logic.cpp ]; then
     g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v74 tests/test_v74_logic.cpp $SRC $IMG
     /tmp/test_v74 | tail -50
 fi
+if [ -f tests/test_v76_matrix.cpp ]; then
+    echo "== v7.6 matris testleri =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v76m tests/test_v76_matrix.cpp $SRC $IMG
+    /tmp/test_v76m | tail -30
+fi
+if [ -f tests/test_v77_logic.cpp ]; then
+    echo "== v7.7 mantık testleri (EXE/DLL + kapanış çöküşü) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v77 tests/test_v77_logic.cpp $SRC $IMG
+    /tmp/test_v77 | tail -60
+fi
+if [ -f tests/test_v78_logic.cpp ]; then
+    echo "== v7.8 mantık testleri (DLL + Panel: VAR = oyun penceresi içi) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v78 tests/test_v78_logic.cpp $SRC $IMG
+    /tmp/test_v78
+fi

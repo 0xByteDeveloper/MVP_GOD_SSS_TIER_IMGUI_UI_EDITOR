@@ -688,7 +688,7 @@ static void DrawGenDialog() {
     ImGui::Combo("##backend", &codegen::g_settings.backend, bes, IM_ARRAYSIZE(bes));
     // v7.7: hedef türü bilgisi (ara\303\247 \303\247ubu\304\237undaki "Proje: EXE/DLL" d\303\274\304\236mesi)
     ImGui::TextWrapped(forms::ProjectDll()
-        ? "\303\234retim hedefi: DLL (enjeksiyon) \342\200\224 dllmain.cpp \303\274retilir; formlar kona\304\237\304\261n penceresinden ba\304\237\304\261ms\304\261z a\303\247\304\261l\304\261r, INSERT ile a\303\247/kapa (her zaman DX11)"
+        ? "\303\234retim hedefi: DLL (enjeksiyon) \342\200\224 dllmain.cpp \303\274retilir; Panel: VAR \342\200\224 formlar oyun penceresinin i\303\247inde (d\304\261\305\237ar\304\261 \303\247\304\261kamaz), Panel: YOK \342\200\224 ba\304\237\304\261ms\304\261z pencereler; INSERT ile a\303\247/kapa (her zaman DX11)"
         : "\303\234retim hedefi: EXE (normal uygulama) \342\200\224 main.cpp (wWinMain) \303\274retilir");
     ImGui::TextUnformatted("Tema (derlenecek uygulama ba\305\237lang\304\261\303\247 temas\304\261):");
     {
@@ -1815,32 +1815,38 @@ void Draw(EditorState* es, ImGuiIO& io) {
         //         (tasarım boyutunda); başlık çubuğundan ekranda istediğin gibi
         //         sürüklenir (WS_POPUP + WM_NCHITTEST + X düğmesi)
         {
-            bool dllMode = forms::ProjectDll();   // v7.7: DLL modunda panel yoktur (her form bağımsız pencere)
+            bool dllMode = forms::ProjectDll();   // v7.8: DLL'de panel ANLAMLIDIR (VAR = oyun penceresinin içi)
             bool panelOn = forms::PanelApp();     // v7.5: VAR = konak pencere (YOK = özel mod, vurgulu)
             if (!panelOn) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.34f, 0.26f, 0.12f, 0.95f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.36f, 0.16f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.48f, 0.22f, 1.0f));
             }
-            if (dllMode) ImGui::BeginDisabled(true);   // v7.7: DLL → panel VAR/YOK anlamsız
             if (ImGui::Button(panelOn ? "Panel: VAR" : "Panel: YOK")) {
                 forms::SetPanelApp(!panelOn);
-                g_modelDirty = true;      // otomatik senkron main.cpp + Render'lar\304\261 yenilesin
-                s_status = forms::PanelApp()
-                    ? "Panel: VAR \342\200\224 formlar 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen pencereler (klasik mod)"
-                    : "Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde: ShowForm YEN\304\260 pencere a\303\247ar, k\303\274\303\247\303\274k X formu TAM kapat\304\261r";
+                g_modelDirty = true;      // otomatik senkron main.cpp/dllmain.cpp + Render'lar yenilensin
+                // v7.8: DLL'de Panel: VAR → formlar OYUN penceresinin İÇİNDE (dışarı çıkamaz)
+                if (dllMode)
+                    s_status = forms::PanelApp()
+                        ? "Panel: VAR \342\200\224 DLL: formlar OYUN penceresinin i\303\247inde a\303\247\304\261l\304\261r; DI\305\236INA \303\207IKAMAZ, oyunla birlikte hareket eder (ek panel penceresi YOK)"
+                        : "Panel: YOK \342\200\224 DLL: HER FORM ba\304\237\304\261ms\304\261z pencerede; oyun penceresinin DI\305\236INA da s\303\274r\303\274klenebilir";
+                else
+                    s_status = forms::PanelApp()
+                        ? "Panel: VAR \342\200\224 formlar 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen pencereler (klasik mod)"
+                        : "Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde: ShowForm YEN\304\260 pencere a\303\247ar, k\303\274\303\247\303\274k X formu TAM kapat\304\261r";
             }
-            if (dllMode) ImGui::EndDisabled();
             if (!panelOn) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod)\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde:\n  \342\200\242 ShowForm(\"Form2\") \342\206\222 Form2 YEN\304\260 pencere olarak a\303\247\304\261l\304\261r (Form1 a\303\247\304\261k kal\304\261r, boyutlar kar\304\261\305\237maz)\n  \342\200\242 Ba\305\237l\304\261k \303\247ubu\304\237undan serbest s\303\274r\303\274klenir, kenarlardan boyutlan\304\261r\n  \342\200\242 K\303\274\303\247\303\274k X d\303\274\304\237mesi formu TAM kapat\304\261r (CloseForm); t\303\274m\303\274 kapan\304\261nca uygulama biter\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r\n(v7.7: Proje: DLL modunda bu d\303\274\304\237me etkisizdir \342\200\224 DLL'de panel yoktur)");
+                ImGui::SetTooltip(dllMode
+                    ? "DLL modu (v7.8):\nVAR = formlar KONA\304\236IN (oyun, \303\266r. 64bit_game.exe) penceresinin \304\260\303\207\304\260NDE a\303\247\304\261l\304\261r:\n  \342\200\242 EK panel penceresi YOK \342\200\224 konak = oyunun penceresinin kendisi\n  \342\200\242 Form, oyun penceresinin DI\305\236INA \303\207IKAMAZ (s\303\274r\303\274klerken kenar\304\261nda DURUR)\n  \342\200\242 Oyun penceresiyle B\304\260RL\304\260KTE hareket eder, oyunun \303\234ST\303\234NDE kal\304\261r\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle BA\304\236IMSIZ \342\200\224 oyun\n  penceresinin DI\305\236INA da s\303\274r\303\274klenebilir\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r"
+                    : "VAR = 'IMOD \342\200\224 Uygulama' paneli i\303\247inde y\303\274zen formlar (klasik mod)\nYOK = HER FORM kendi \303\247er\303\247evesiz penceresiyle masa\303\274st\303\274nde:\n  \342\200\242 ShowForm(\"Form2\") \342\206\222 Form2 YEN\304\260 pencere olarak a\303\247\304\261l\304\261r (Form1 a\303\247\304\261k kal\304\261r, boyutlar kar\304\261\305\237maz)\n  \342\200\242 Ba\305\237l\304\261k \303\247ubu\304\237undan serbest s\303\274r\303\274klenir, kenarlardan boyutlan\304\261r\n  \342\200\242 K\303\274\303\247\303\274k X d\303\274\304\237mesi formu TAM kapat\304\261r (CloseForm); t\303\274m\303\274 kapan\304\261nca uygulama biter\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
         }
         ImGui::SameLine();
         // v7.7 \342\200\224 "Proje: EXE / DLL" \303\274retim hedefi (tek t\304\261kla DLL):
         //   EXE (varsay\304\261lan) : normal uygulama (wWinMain)
-        //   DLL              : ENJEKS\304\260YON modu \342\200\224 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261; HER FORM
-        //                       kendi \303\247er\303\247evesiz penceresiyle (Panel:YOK davran\304\261\305\237\304\261),
-        //                       kona\304\237\304\261n penceresinden BA\304\236IMSIZ (d\304\261\305\237\304\261na da s\303\274r\303\274klenebilir).
+        //   DLL              : ENJEKS\304\260YON modu \342\200\224 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261;
+        //                       Panel: YOK \342\200\224 formlar BA\304\236IMSIZ pencerelerde (d\304\261\305\237ar\304\261 da s\303\274r\303\274klenebilir);
+        //                       Panel: VAR \342\200\224 formlar OYUN penceresinin \304\260\303\247inde (d\304\261\305\237ar\304\261 \303\247\304\261kamaz; v7.8).
         //                       INSERT = men\303\274y\303\274 a\303\247/kapa; i\305\237lem ASLA kapat\304\261lmaz.
         {
             bool dll = forms::ProjectDll();
@@ -1858,7 +1864,7 @@ void Draw(EditorState* es, ImGuiIO& io) {
             }
             if (dll) ImGui::PopStyleColor(3);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("EXE = normal uygulama (wWinMain)\nDLL = ENJEKS\304\260YON modu:\n  \342\200\242 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261 \342\200\224 LoadLibrary/inject an\304\261nda men\303\274 a\303\247\304\261l\304\261r\n  \342\200\242 HER FORM kendi \303\247er\303\247evesiz penceresiyle (Panel:YOK davran\304\261\305\237\304\261) \342\200\224 kona\304\237\304\261n penceresinden\n    BA\304\236IMSIZ, d\304\261\305\237\304\261na da s\303\274r\303\274klenebilir\n  \342\200\242 INSERT tu\305\237u: men\303\274y\303\274 gizle/geri a\303\247 (t\303\274m\303\274 kapal\304\261yken thread bekler \342\200\224 i\305\237lem kapanmaz)\n  \342\200\242 Elle kontrol: imod_start() / imod_stop() / imod_toggle() (GetProcAddress)\n  \342\200\242 DLL \303\274retimi hep DirectX 11 kullan\304\261r (kendi cihaz\304\261 \342\200\224 kona\304\237\304\261n motoru \303\266nemsiz)\n  \342\200\242 fonts/ klas\303\266r\303\274n\303\274 DLL'in yan\304\261na kopyalay\304\261n\nDLL modunda Panel: VAR/YOK etkisizdir (her zaman ba\304\237\304\261ms\304\261z pencereler)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
+                ImGui::SetTooltip("EXE = normal uygulama (wWinMain)\nDLL = ENJEKS\304\260YON modu:\n  \342\200\242 DllMain + i\305\237 par\303\247ac\304\261\304\237\304\261 \342\200\224 LoadLibrary/inject an\304\261nda men\303\274 a\303\247\304\261l\304\261r\n  \342\200\242 Panel: YOK \342\200\224 HER FORM kendi \303\247er\303\247evesiz penceresiyle BA\304\236IMSIZ \342\200\224 oyun\n    penceresinin DI\305\236INA da s\303\274r\303\274klenebilir\n  \342\200\242 Panel: VAR (v7.8) \342\200\224 formlar OYUN PENCERES\304\260N\304\260N \304\260\303\207\304\260NDE \342\200\224 DI\305\236INA\n    \303\207IKAMAZ, oyunla birlikte hareket eder (ek panel penceresi yok)\n  \342\200\242 INSERT tu\305\237u: men\303\274y\303\274 gizle/geri a\303\247 (t\303\274m\303\274 kapal\304\261yken thread bekler \342\200\224 i\305\237lem kapanmaz)\n  \342\200\242 Elle kontrol: imod_start() / imod_stop() / imod_toggle() (GetProcAddress)\n  \342\200\242 DLL \303\274retimi hep DirectX 11 kullan\304\261r (kendi cihaz\304\261 \342\200\224 kona\304\237\304\261n motoru \303\266nemsiz)\n  \342\200\242 fonts/ klas\303\266r\303\274n\303\274 DLL'in yan\304\261na kopyalay\304\261n\nPanel: VAR/YOK ayar\304\261 DLL'de de ge\303\247erlidir (v7.8)\nAyar Forms.info'da saklan\304\261r \342\200\224 projeye \303\266zg\303\274nd\303\274r");
         }
         ToolbarSep();
         ImGui::Text("%s | %s | motor: %s | \303\274retim: %s",

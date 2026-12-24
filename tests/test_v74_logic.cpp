@@ -136,7 +136,7 @@ int main() {
         CHECK(Contains(m, "form1.DesignW = 960;"), "form1.DesignW = 960 (tasarım)");
         CHECK(Contains(m, "form1.DesignH = 696;"), "form1.DesignH = 696");
         CHECK(Contains(m, "form1.Title = u8\"Form1\""), "form1.Title (Panel:VAR başlığı)");
-        CHECK(Contains(m, " fw=6"), "imza fw=6 (v7.6 kendi penceresi)");
+        CHECK(Contains(m, " fw=7"), "imza fw=7 (v7.6 kendi penceresi)");
         CHECK(Contains(m, " panel=1"), "imzada panel durumu (VAR=1)");
         CHECK(Contains(m, " startup=Form1"), "imzada açılış formu");
         CHECK(Contains(m, "L\"IMOD \xe2\x80\x94 Uygulama\""), "pencere başlığı 'IMOD — Uygulama'");
@@ -189,7 +189,7 @@ int main() {
         std::string st2, er2;
         CHECK(projmgr::SyncActiveProject(&st2, &er2), "senkron #3 (Panel: VAR) ok");
         std::string m = Slurp(JoinPathA(pd, "main.cpp"));
-        CHECK(Contains(m, " fw=6"), "imza fw=6 (yeni çerçeve sürümü)");
+        CHECK(Contains(m, " fw=7"), "imza fw=7 (yeni çerçeve sürümü)");
         CHECK(Contains(m, "RECT appRect = { 0, 0, 1280, 800 };"), "konak pencere 1280x800");
         std::string f1 = Slurp(JoinPathA(pd, "Form1.cpp"));
         CHECK(Contains(f1, "ImGuiCond_FirstUseEver"), "Panel:VAR — yüzen pencere boyutu FirstUseEver");

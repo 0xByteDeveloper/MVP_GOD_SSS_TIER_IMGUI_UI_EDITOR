@@ -583,12 +583,15 @@ std::string EmitFormCpp(const std::string& formName, const Model& m, const PrevC
             _nStyleVar++;
         }
     }
-    // v7.5 "Panel: YOK" → çerçeve YOK: form KENDİ penceresi — ImGui başlık çubuğuyla
-    // tam ekran çizilir (pencere=form; başlık çubuğundan SÜRÜKLENİR, kenarlardan
-    // boyutlanır — WM_NCHITTEST). GotoForm'da main.cpp pencereyi TASARIM boyutuna uyarlar.
-    // "Panel: VAR" → 'IMOD — Uygulama' konak penceresi İÇİNDE yüzen ImGui penceresi
-    // (klasik mod) — tasarım boyutuyla açılır, panel içinde serbest taşınır.
-    const bool ownWin = !forms::PanelApp();   // v7.6: VAR = konak panel; YOK = kendi penceresi
+    // v7.5 "Panel: YOK" → çerçeve YOK: form KENDİ penceresi — ImGui penceresi
+    // müşteri alanını doldurur; başlık çubuğundan SÜRÜKLENİR (WM_NCHITTEST),
+    // kenarlardan boyutlanır; küçük X formu TAM kapatır (CloseForm).
+    // v7.8: DLL'de panel ayarı NE olursa olsun HER FORM kendi penceresinde çizilir
+    // (pinned ImGui: (0,0) + DisplaySize + NoMove/NoResize + küçük X):
+    //   * DLL + Panel: VAR → OS penceresi OYUN penceresinin İÇİNDE hapsolur
+    //   * DLL + Panel: YOK → OS penceresi bağımsız (dışarı sürüklenebilir)
+    // EXE değişmedi: VAR = konak pencere İÇİNDE YÜZEN form; YOK = kendi penceresi.
+    const bool ownWin = forms::ProjectDll() || !forms::PanelApp();
     if (ownWin) {
         // v7.6 "Panel: YOK" → HER FORM kendi çerçevesiz penceresinde (main.cpp
         // pencereyi açar; ImGui penceresi müşteri alanını doldurur). Başlık çubuğu
@@ -2912,12 +2915,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
 // pencereleri olduğu için konağın grafik motorundan bağımsızdır.
 static const char* kMainDll = R"MAINDLL(// dllmain.cpp — IMGUI_GOD_SSSTIER üretimi (DirectX 11 — "Proje: DLL" / ENJEKSİYON modu)
 // ============================================================================
-// v7.7 "Proje: DLL": bu DLL bir işleme ENJEKTE edildiğinde (ya da bir program
-// LoadLibrary ile yüklediğinde) formlar açılır:
-//   * HER FORM kendi çerçevesiz penceresiyle masaüstünde ("Panel: YOK"
-//     davranışı) — KONAĞIN penceresinden bağımsız; konağın penceresinin
-//     DIŞINA da sürüklenebilir. Her formun kendi takas zinciri + ImGui
-//     bağlamı → ShowForm("Form2") YENİ pencere açar, boyutlar karışmaz.
+// v7.7 "Proje: DLL" (+ v7.8 panel): bu DLL bir işleme ENJEKTE edildiğinde
+// (ya da bir program LoadLibrary ile yüklediğinde) formlar açılır:
+//   * "Panel: YOK" — HER FORM kendi çerçevesiz penceresiyle masaüstünde:
+//     KONAĞIN (oyunun) penceresinden BAĞIMSIZ; penceresinin DIŞINA da
+//     sürüklenebilir. Her formun kendi takas zinciri + ImGui bağlamı →
+//     ShowForm("Form2") YENİ pencere açar, boyutlar karışmaz.
+//   * "Panel: VAR" (v7.8) — formlar KONAĞIN (ör. 64bit_game.exe) penceresinin
+//     İÇİNDE açılır: EK panel penceresi YOKTUR (konak = oyunun penceresi).
+//     Form penceresi oyun penceresinin DIŞINA ÇIKAMAZ: sürüklerken
+//     kenarlarında DURUR (WM_MOVING/WM_SIZING kelepçesi), programatik
+//     taşıma da kelepçelenir (WM_WINDOWPOSCHANGING), oyun penceresiyle
+//     BİRLİKTE hareket eder ve oyunun ÜSTÜNDE kalır (owned pencere).
 //   * INSERT tuşu: tüm formları gizle / geri aç. Tüm formlar kapalı olsa bile
 //     iş parçacığı BEKLER — enjekte edilen işlem ASLA kapatılmaz
 //     (ExitProcess ÇAĞRILMAZ).
@@ -3005,6 +3014,72 @@ static std::wstring HostUtf8ToWide(const char* s) {
     return o;
 }
 
+// ---- v7.8 "Panel: VAR" — formlar KONAĞIN (oyun) penceresi İÇİNDE -------------
+// g_ownWin == false (Panel: VAR): her form penceresi KONAĞIN penceresine SAHİP
+//   (owned) yapılır — konağın ÜSTÜNDE kalır, görev çubuğunda AYRI düğme AÇMAZ,
+//   EK panel penceresi YOKTUR (konak = oyun penceresinin KENDİSİ).
+//   Pencere KONAĞIN İSTEMCİ alanından DIŞARI ÇIKAMAZ:
+//     * WM_MOVING/WM_SIZING   → kullanıcı sürüklerken kenarlarda DURUR
+//     * WM_WINDOWPOSCHANGING  → programatik taşıma/boyutlandırma da kelepçelenir
+//   Konak pencere oynarsa formlar ONUNLA BİRLİKTE hareket eder (her karede).
+// g_ownWin == true (Panel: YOK): v7.7 davranışı — BAĞIMSIZ pencereler; konağın
+//   penceresinin DIŞINA da sürüklenebilir.
+static bool g_ownWin = __OWNWINDOW__;          // false = "Panel: VAR" (konak içinde)
+static HWND  g_hostWnd = nullptr;              // KONAK (oyun) penceresi — Panel: VAR
+static POINT g_hostOrigin = { -1, -1 };        // konak istemci kökeni (ekran koord.)
+static DWORD g_hostTryT = 0;                   // konak arama zamanlayıcısı (250 ms)
+
+struct FindHostCtx { DWORD pid; HWND best; LONG64 area; };
+static BOOL CALLBACK FindHostEnum(HWND h, LPARAM lp) {
+    // ENJEKTE EDİLDİĞİMİZ işlemin ANA penceresini bul (ör. 64bit_game.exe):
+    // bizim PID + görünür + üst düzey + sahipli (owned) DEĞİL + EN BÜYÜK istemcili.
+    FindHostCtx* c = (FindHostCtx*)lp;
+    DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    if (pid != c->pid) return TRUE;                                 // bizim işlem değil
+    if (!IsWindowVisible(h)) return TRUE;                           // gizli pencere
+    wchar_t cls[64] = {}; GetClassNameW(h, cls, 64);
+    if (lstrcmpW(cls, g_wcName) == 0) return TRUE;                  // bizim form pencereleri
+    if (GetWindowLongPtrW(h, GWLP_HWNDPARENT) != 0) return TRUE;    // sahipli pencere
+    if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+    RECT rc; if (!GetClientRect(h, &rc)) return TRUE;
+    LONG64 a = (LONG64)(rc.right - rc.left) * (LONG64)(rc.bottom - rc.top);
+    if (a > c->area) { c->area = a; c->best = h; }                  // en büyük istemci = oyun
+    return TRUE;
+}
+static HWND FindHostWnd() {
+    FindHostCtx c; c.pid = GetCurrentProcessId(); c.best = nullptr; c.area = 0;
+    EnumWindows(FindHostEnum, (LPARAM)&c);
+    return c.best;
+}
+// konak İSTEMCİ alanının EKRAN koordinatındaki dikdörtgeni (sınır BUDUR)
+static bool HostBoundsScreen(RECT* out) {
+    if (!out || !g_hostWnd || !IsWindow(g_hostWnd)) return false;
+    RECT rc; if (!GetClientRect(g_hostWnd, &rc)) return false;
+    POINT tl = { rc.left, rc.top }, br = { rc.right, rc.bottom };
+    ClientToScreen(g_hostWnd, &tl); ClientToScreen(g_hostWnd, &br);
+    out->left = tl.x; out->top = tl.y; out->right = br.x; out->bottom = br.y;
+    return true;
+}
+// v7.8: bu pencere "Panel: VAR" kelepçesinde mi? (konağa SAHİP yapılmışsa)
+static bool FormClamped(HWND h) {
+    return !g_ownWin && h && GetWindowLongPtrW(h, GWLP_HWNDPARENT) != 0;
+}
+// v7.8: konak penceresi ÖLDÜĞÜNDE form pencereleri de ölür (sahip cascade) —
+// girdiyi temizle; form YAŞAR → HostEnsure yeni konakta pencereyi YENİDEN açar.
+static void HostFree(FormHost* h) {
+    h->dying = true;                       // WndProc artık ImGui'e dokunmaz
+    HostCleanupRTV(*h);
+    if (h->swap) { h->swap->Release(); h->swap = nullptr; }
+    if (h->ctx) {
+        ImGui::SetCurrentContext(h->ctx);
+        ImGui_ImplDX11_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext(h->ctx);
+        h->ctx = nullptr;
+    }
+    h->hwnd = nullptr;
+}
+
 // çerçevesiz hit-test: ImGui başlık şeridi = taşıma (HTCAPTION), kenarlar =
 // boyutlandırma, sağ-üst köşe (küçük X düğmesi) = istemci — tıklama ImGui'e gitsin
 static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
@@ -3036,25 +3111,46 @@ static LRESULT NcHitTest(HWND hWnd, LPARAM lParam) {
 // form penceresi oluştur (form ilk kez görünür olduğunda)
 static FormHost* HostEnsure(IMOD::FormBase* f) {
     FormHost* e = HostByForm(f);
-    if (e) return e;
+    if (e) {
+        if (e->hwnd && IsWindow(e->hwnd)) return e;
+        HostFree(e);   // v7.8: penceresi ÖLMÜŞ (konak kapandı) → temizle, yeniden aç
+    }
     if (!g_dev || !g_ctx) return nullptr;
-    FormHost* h = new FormHost();
+    FormHost* h = e ? e : new FormHost();   // girdiyi GERİ KULLAN (aynı form)
     h->form = f;
-    h->style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+    h->dying = false;
+    // v7.8: Panel: VAR → pencere KONAĞIN (oyun) penceresine SAHİP (owned) yapılır
+    // ve KONAĞIN İSTEMCİ alanının İÇİNE konur — EK panel penceresi AÇILMAZ, görev
+    // çubuğunda AYRI düğme ÇIKMAZ. Panel: YOK → v7.7: bağımsız üst düzey pencere.
+    bool inHost = !g_ownWin && g_hostWnd && IsWindow(g_hostWnd);
+    RECT hb = { 0, 0, 0, 0 };
+    if (inHost && !HostBoundsScreen(&hb)) inHost = false;   // konak anında öldüyse serbest aç
+    HWND owner = inHost ? g_hostWnd : nullptr;
+    h->style = inHost ? WS_POPUP : (WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX);
     int w = f->DesignW > 0 ? f->DesignW : 430;
     int ht = f->DesignH > 0 ? f->DesignH : 460;
     RECT wr = { 0, 0, w, ht };
     AdjustWindowRect(&wr, h->style, FALSE);
     int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
-    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    int idx = (int)g_hosts.size();
-    int x = (sw - ww) / 2, y = (sh - wh) / 2;                            // ilk form: ortala
-    if (idx > 0) { x = 60 + (idx % 12) * 36; y = 60 + (idx % 12) * 36; } // sonrakiler: basamaklı
+    int x, y;
+    if (inHost) {
+        int hw = hb.right - hb.left, hh = hb.bottom - hb.top;
+        if (ww > hw) ww = hw;               // konağa sığdır (kelepçe de güvence)
+        if (wh > hh) wh = hh;
+        int idx = (int)g_hosts.size();
+        x = hb.left + (hw - ww) / 2;  y = hb.top + (hh - wh) / 2;         // ilk: konak içinde ortala
+        if (idx > 0) { x = hb.left + 30 + (idx % 12) * 36; y = hb.top + 30 + (idx % 12) * 36; }
+    } else {
+        int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+        int idx = (int)g_hosts.size();
+        x = (sw - ww) / 2; y = (sh - wh) / 2;                            // ilk form: ortala
+        if (idx > 0) { x = 60 + (idx % 12) * 36; y = 60 + (idx % 12) * 36; } // sonrakiler: basamaklı
+    }
     if (x < 0) x = 0; if (y < 0) y = 0;
     const char* t8 = (f->Title && *f->Title) ? f->Title : f->Name;
-    h->hwnd = CreateWindowExW(WS_EX_APPWINDOW, g_wcName, HostUtf8ToWide(t8).c_str(), h->style,
-                              x, y, ww, wh, nullptr, nullptr, g_hInstDll, nullptr);
-    if (!h->hwnd) { delete h; return nullptr; }
+    h->hwnd = CreateWindowExW(inHost ? 0 : WS_EX_APPWINDOW, g_wcName, HostUtf8ToWide(t8).c_str(), h->style,
+                              x, y, ww, wh, owner, nullptr, g_hInstDll, nullptr);
+    if (!h->hwnd) { if (!e) delete h; return nullptr; }
     // takas zinciri: PAYLAŞILAN D3D cihazı üzerinde ek zincir (aynı fabrika)
     DXGI_SWAP_CHAIN_DESC scd = {};
     scd.BufferCount = 2;
@@ -3073,7 +3169,12 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     if (dxgiDev) dxgiDev->Release();
     if (ad) ad->Release();
     if (fac) fac->Release();
-    if (!ok || !h->swap) { DestroyWindow(h->hwnd); delete h; return nullptr; }
+    if (!ok || !h->swap) {
+        if (h->hwnd) DestroyWindow(h->hwnd);
+        h->hwnd = nullptr;
+        if (!e) delete h;                   // yeniden kullanılan girdi listede KALIR
+        return nullptr;                     // (bir sonraki karede tekrar denenir)
+    }
     HostCreateRTV(*h);
     h->ctx = ImGui::CreateContext();
     ImGui::SetCurrentContext(h->ctx);
@@ -3084,7 +3185,7 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     __THEMECALL__
     ImGui_ImplWin32_Init(h->hwnd);
     ImGui_ImplDX11_Init(g_dev, g_ctx);
-    g_hosts.push_back(h);
+    if (!e) g_hosts.push_back(h);           // yeniden kullanılan girdi zaten listede
     ShowWindow(h->hwnd, SW_SHOW);
     UpdateWindow(h->hwnd);
     return h;
@@ -3113,6 +3214,46 @@ static FormHost* HostEnsure(IMOD::FormBase* f) {
     case WM_NCHITTEST:                      // çerçevesiz sürükle/boyutlandır
         if (hh) return NcHitTest(hWnd, lParam);
         break;
+    case WM_MOVING:                          // v7.8 Panel:VAR — sürükleme dikdörtgeni
+    case WM_SIZING: {                        // KONAĞIN istemci alanına KELEPÇELENİR:
+        if (FormClamped(hWnd)) {             // form oyun penceresinin DIŞINA çıkamaz
+            RECT hb;
+            if (HostBoundsScreen(&hb)) {
+                RECT* r = (RECT*)lParam;
+                int rw = r->right - r->left, rh = r->bottom - r->top;
+                if (rw > hb.right - hb.left) rw = hb.right - hb.left;
+                if (rh > hb.bottom - hb.top) rh = hb.bottom - hb.top;
+                if (r->left < hb.left) { r->left = hb.left; r->right = hb.left + rw; }
+                if (r->top  < hb.top)  { r->top  = hb.top;  r->bottom = hb.top + rh; }
+                if (r->right  > hb.right)  { r->right  = hb.right;  r->left  = hb.right - rw; }
+                if (r->bottom > hb.bottom) { r->bottom = hb.bottom; r->top   = hb.bottom - rh; }
+                return TRUE;                 // dikdörtgeni BİZ değiştirdik
+            }
+        }
+        break;
+    }
+    case WM_WINDOWPOSCHANGING: {             // v7.8: programatik taşıma da kelepçede
+        if (FormClamped(hWnd)) {             // (SetWindowPos/SC_MOVE hepsi buradan geçer)
+            RECT hb;
+            if (HostBoundsScreen(&hb)) {
+                WINDOWPOS* wp = (WINDOWPOS*)lParam;
+                RECT cur; GetWindowRect(hWnd, &cur);
+                int w   = (wp->flags & SWP_NOSIZE) ? (cur.right - cur.left)  : wp->cx;
+                int hgt = (wp->flags & SWP_NOSIZE) ? (cur.bottom - cur.top)  : wp->cy;
+                if (w   > hb.right - hb.left) w   = hb.right - hb.left;   // konağa sığdır
+                if (hgt > hb.bottom - hb.top) hgt = hb.bottom - hb.top;
+                int x = (wp->flags & SWP_NOMOVE) ? cur.left : wp->x;
+                int y = (wp->flags & SWP_NOMOVE) ? cur.top  : wp->y;
+                if (x < hb.left) x = hb.left;                     // kenarlarında DUR
+                if (y < hb.top)  y = hb.top;
+                if (x + w   > hb.right)  x = hb.right - w;
+                if (y + hgt > hb.bottom) y = hb.bottom - hgt;
+                if (!(wp->flags & SWP_NOMOVE)) { wp->x = x; wp->y = y; }
+                if (!(wp->flags & SWP_NOSIZE)) { wp->cx = w; wp->cy = hgt; }
+            }
+        }
+        break;
+    }
     case WM_SYSCOMMAND:
         if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
         break;
@@ -3199,13 +3340,77 @@ static DWORD WINAPI RenderThread(LPVOID) {
             Sleep(15);
             continue;
         }
+        // ---- v7.8 Panel: VAR — KONAK (oyun) penceresi izleme -------------------
+        // Konak bulunamadıysa ARA (250 ms'de bir); bulununca var olan serbest
+        // formları KONAĞA bağla + içine çek (kullanıcı menüyü kaybetmez). Konak
+        // TAŞINDIYSA formlar onunla BİRLİKTE hareket eder; istemcisi KÜÇÜLDÜYSE
+        // formlar içine sığdırılır (küçültülür).
+        if (!g_ownWin) {
+            RECT hb2;
+            DWORD nowT = GetTickCount();
+            if (g_hostWnd && !IsWindow(g_hostWnd)) {      // konak ÖLDÜ (kapanma/tam ekran)
+                g_hostWnd = nullptr;
+                g_hostOrigin.x = g_hostOrigin.y = -1;
+            }
+            if (!g_hostWnd && nowT - g_hostTryT > 250) {
+                g_hostTryT = nowT;
+                g_hostWnd = FindHostWnd();
+                if (g_hostWnd) {                          // bulundu → formları bağla
+                    for (auto* hh : g_hosts) {
+                        if (!hh->hwnd || !IsWindow(hh->hwnd)) continue;
+                        SetWindowLongPtrW(hh->hwnd, GWLP_HWNDPARENT, (LONG_PTR)g_hostWnd);
+                        LONG_PTR hex = GetWindowLongPtrW(g_hostWnd, GWL_EXSTYLE);
+                        if (hex & WS_EX_TOPMOST)          // konak her zaman üstteyse form de
+                            SetWindowPos(hh->hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+                }
+            }
+            if (g_hostWnd && HostBoundsScreen(&hb2)) {
+                if (g_hostOrigin.x >= 0) {                // konak TAŞINDI → formlar da
+                    int dx = hb2.left - g_hostOrigin.x, dy = hb2.top - g_hostOrigin.y;
+                    if (dx || dy)
+                        for (auto* hh : g_hosts) {
+                            if (!hh->hwnd || !IsWindow(hh->hwnd)) continue;
+                            RECT rc; GetWindowRect(hh->hwnd, &rc);
+                            SetWindowPos(hh->hwnd, nullptr, rc.left + dx, rc.top + dy, 0, 0,
+                                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
+                }
+                g_hostOrigin.x = hb2.left; g_hostOrigin.y = hb2.top;
+                for (auto* hh : g_hosts) {                // sığdır (konak küçüldüyse)
+                    if (!hh->hwnd || !IsWindow(hh->hwnd)) continue;
+                    RECT rc; GetWindowRect(hh->hwnd, &rc);
+                    int fw2 = rc.right - rc.left, fh2 = rc.bottom - rc.top;
+                    int nx = rc.left, ny = rc.top, nw = fw2, nh = fh2;
+                    if (nw > hb2.right - hb2.left) nw = hb2.right - hb2.left;
+                    if (nh > hb2.bottom - hb2.top) nh = hb2.bottom - hb2.top;
+                    if (nx < hb2.left) nx = hb2.left;
+                    if (ny < hb2.top) ny = hb2.top;
+                    if (nx + nw > hb2.right) nx = hb2.right - nw;
+                    if (ny + nh > hb2.bottom) ny = hb2.bottom - nh;
+                    if (nx != rc.left || ny != rc.top || nw != fw2 || nh != fh2)
+                        SetWindowPos(hh->hwnd, nullptr, nx, ny, nw, nh,
+                                     SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
         app.Frame(dt);
         // pencere ↔ form görünürlüğü eşit tut: gizlenen formun penceresi gizlenir
         // (HideForm/GotoForm/CloseForm + X düğmesi), YENİDEN açılan formunki geri
         // GÖSTERİLİR (INSERT ile menü geri dönünce pencere de geri gelsin!)
-        for (auto* hh : g_hosts) {
-            if (hh->form->Visible && !IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_SHOW);
-            if (!hh->form->Visible && IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+        // v7.8: KONAK kapanırsa form pencereleri de ölür (sahip cascade) — ölü
+        // girdiler temizlenir; formlar YAŞAR, HostEnsure yeni konakta YENİDEN açar.
+        for (size_t hi = 0; hi < g_hosts.size(); ) {
+            FormHost* hh = g_hosts[hi];
+            if (hh->hwnd && !IsWindow(hh->hwnd)) {     // pencere öldü → girdiyi kaldır
+                HostFree(hh);
+                g_hosts.erase(g_hosts.begin() + hi);
+                continue;                              // görünür form → HostEnsure yeniden açar
+            }
+            if (hh->form->Visible && hh->hwnd && !IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_SHOW);
+            if (!hh->form->Visible && hh->hwnd && IsWindowVisible(hh->hwnd)) ShowWindow(hh->hwnd, SW_HIDE);
+            hi++;
         }
     }
     // TEMİZLİK (v7.7 sırası — kapatma çöküşü düzeltmesi): ÖNCE pencereler,
@@ -3267,8 +3472,10 @@ static std::string LowerFirst(std::string s) {
 }
 
 std::string EmitMainCpp() {
-    // v7.7 "Proje: DLL" → dllmain.cpp şablonu (enjeksiyon modu; HER FORM kendi
-    // penceresinde — "Panel: YOK" davranışı; INSERT aç/kapa; imod_start/stop).
+    // v7.7 "Proje: DLL" → dllmain.cpp şablonu (enjeksiyon modu; INSERT aç/kapa;
+    // imod_start/stop). v7.8: Panel: YOK → her form BAĞIMSIZ pencerede (konağın
+    // penceresinin dışına sürüklenebilir); Panel: VAR → formlar KONAĞIN (oyun)
+    // penceresi İÇİNDE hapsolur (ek panel penceresi YOKTUR).
     // EXE → seçili backend şablonu (Panel: VAR/YOK anahtarla).
     std::string s = forms::ProjectDll() ? kMainDll : kBackendMain[g_settings.backend];
     std::string themeCall = theme::GenThemeApiCall(g_settings.themeId);
@@ -3729,8 +3936,9 @@ bool EmitProject(const std::string& folder) {
         sig += " theme=" + std::to_string(g_settings.themeId);
         sig += " sdk=" + std::string(g_settings.useSdk ? "1" : "0");
         sig += " vs=" + std::to_string(g_settings.vsYear);
-        sig += " fw=6";   // v7.7 çerçeve sürümü — kapanış sırası düzeltmesi (çöküş),
-                             // "Proje: DLL" modu. fw farklıysa ana dosya yenilenir.
+        sig += " fw=7";   // v7.8 çerçeve sürümü — DLL'de Panel: VAR = formlar KONAĞIN
+                             // (oyun) penceresi İÇİNDE hapsolur (dışarı ÇIKAMAZ).
+                             // fw farklıysa ana dosya yenilenir.
         sig += " panel=" + std::string(forms::PanelApp() ? "1" : "0");
         sig += " kind=" + std::string(forms::ProjectDll() ? "dll" : "exe");   // v7.7
         sig += " startup=" + std::string(forms::At((size_t)startIdx) ? forms::At((size_t)startIdx)->name : "Form1");
@@ -3842,16 +4050,30 @@ bool EmitProject(const std::string& folder) {
         int sidx = (int)forms::StartupIndex();
         forms::FormEntry* sfm = (sidx >= 0 && sidx < (int)forms::Count()) ? forms::At((size_t)sidx) : nullptr;
         rd += std::string("Açılış formu: ") + (sfm ? sfm->name : "Form1") + "  (editörde form listesinde sağ tık → 'Açılış formu yap')\n";
-        rd += std::string("Pencere modu: ") + (forms::PanelApp()
-            ? "Panel: VAR — 'IMOD — Uygulama' paneli içinde yüzen formlar (klasik mod)"
-            : "Panel: YOK — HER FORM kendi çerçevesiz penceresiyle masaüstünde: ShowForm YENİ pencere açar,\n"
-              "             başlıktaki küçük X formu TAM kapatır (CloseForm), tümü kapanınca uygulama biter") + "\n";
+        // v7.8: DLL'de Panel: VAR = formlar KONAĞIN (oyun) penceresi içinde —
+        // dışarı ÇIKAMAZ (ek panel penceresi yok). EXE metni değişmedi.
+        rd += std::string("Pencere modu: ");
+        if (forms::ProjectDll())
+            rd += forms::PanelApp()
+                ? "Panel: VAR — formlar KONAĞIN (oyun) penceresi İÇİNDE yüzer:\n"
+                  "             oyun penceresinin DIŞINA ÇIKAMAZ (sürüklerken kenarında durur,\n"
+                  "             oyunla birlikte hareket eder); ek panel penceresi YOKTUR (v7.8)"
+                : "Panel: YOK — HER FORM kendi çerçevesiz penceresiyle BAĞIMSIZ: konağın\n"
+                  "             (oyunun) penceresinin DIŞINA da sürüklenebilir";
+        else
+            rd += forms::PanelApp()
+                ? "Panel: VAR — 'IMOD — Uygulama' paneli içinde yüzen formlar (klasik mod)"
+                : "Panel: YOK — HER FORM kendi çerçevesiz penceresiyle masaüstünde: ShowForm YENİ pencere açar,\n"
+                  "             başlıktaki küçük X formu TAM kapatır (CloseForm), tümü kapanınca uygulama biter";
+        rd += "\n";
         // v7.7: proje türü (EXE/DLL) bilgisi
         if (forms::ProjectDll()) {
             rd += "Proje turu: DLL - ENJEKSIYON modu (v7.7)\n";
             rd += "  * DLL'i bir isleme enjekte et (veya bir program LoadLibrary ile yuklesin)\n";
-            rd += "    -> formlar KENDI cercevesiz pencereleriyle acilir (Panel:YOK davranisi -\n";
-            rd += "       konagin penceresinden bagimsiz, disina da suruklenebilir)\n";
+            rd += "    -> Panel: YOK: formlar KENDI cercevesiz pencereleriyle acilir (bagimsiz -\n";
+            rd += "       oyun penceresinin disina da suruklenebilir)\n";
+            rd += "    -> Panel: VAR (v7.8): formlar OYUN PENCERESININ ICINDE acilir - disina\n";
+            rd += "       CIKAMAZ, oyun penceresiyle birlikte hareket eder (ek panel yok)\n";
             rd += "  * INSERT tusu: menuyu gizle / geri ac (tumu kapaliyken thread bekler;\n";
             rd += "    enjekte edilen islem ASLA kapatilmaz - ExitProcess cagrilamaz)\n";
             rd += "  * Elle kontrol (GetProcAddress): imod_start() / imod_stop() / imod_toggle()\n";
