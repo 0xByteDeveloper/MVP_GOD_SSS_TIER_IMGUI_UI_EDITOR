@@ -1,0 +1,12 @@
+# v8.12 KANIT 2 — grid AÇIK, ALT durak (328) alt kenar çizgisi mavi
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 104
+set button1 Height 24
+set button2 Width 120
+set button2 Height 32
+wait 30
+draghold button1 0 6
+wait 400
+quit

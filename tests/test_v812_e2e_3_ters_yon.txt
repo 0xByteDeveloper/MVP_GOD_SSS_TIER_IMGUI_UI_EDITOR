@@ -1,0 +1,22 @@
+# v8.12 E2E — 3/4: TERS yön — sürüklenen 120x32, hedef 104x24
+# button1: 120x32 @ (240,320) SÜRÜKLENEN, button2: 104x24 @ (369,320) HEDEF.
+# Duraklar (yukarı): ÜST 320 / ORTA 316 / ALT 312. -2 px yukarı (ham 318):
+# üst(+2)↔ORTA(-2) beraberliği, yön yukarı → ORTA çeker → y=316 (grid dışı!).
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 120
+set button1 Height 32
+set button2 Width 104
+set button2 Height 24
+wait 30
+draghold button1 0 -2
+wait 40
+snaplines /tmp/v812_3.txt
+screenshot /tmp/v812_3.bmp
+release
+wait 25
+objsize button1 /tmp/v812_3_sizes.txt
+objsize button2 /tmp/v812_3_sizes.txt
+save /tmp/v812_3.imgod
+quit

@@ -1,0 +1,20 @@
+# v8.12 E2E — 2/4: ORTA'dan yine aşağı → ALT durak (grid açık)
+# aynı kurulum; +6 px aşağı (ham 326): orta(-2)↔alt(+2), aşağı → ALT 328.
+# Grid açık ama snap ALT'ı alıp grid'i ezerek y=328'e oturtur (328 grid'e de
+# uyduğundan çifte kanıt: snap<->grid çakışan durakta da doğru).
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 104
+set button1 Height 24
+set button2 Width 120
+set button2 Height 32
+wait 30
+draghold button1 0 6
+wait 40
+snaplines /tmp/v812_2.txt
+screenshot /tmp/v812_2.bmp
+release
+wait 25
+save /tmp/v812_2.imgod
+quit

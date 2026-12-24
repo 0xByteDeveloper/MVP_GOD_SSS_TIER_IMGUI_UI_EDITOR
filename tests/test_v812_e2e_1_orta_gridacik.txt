@@ -1,0 +1,25 @@
+# v8.12 E2E — 1/4: KULLANICI SENARYOSU, IZGARA AÇIK (gerçek kullanım!)
+# "Boyutlar buton1 120x32, buton2 104x24 olunca ORTALAMA olmuyor — sadece
+#  üst ve alt kenar oluyor; ORTA da olabilmeli."
+# button1: 104x24 @ (240,320) SÜRÜKLENEN, button2: 120x32 @ (369,320) HEDEF.
+# Duraklar: ÜST 320 / ORTA 324 / ALT 328. snap ON (grid 8 açık — v8.11 E2E'den
+# farkı; eski akışta grid 322'yi 320'ye yuvarlayıp ORTA'yı öldürüyordu).
+# +2 px aşağı: ham 322 → üst(-2)↔ORTA(+2) beraberliği, yön aşağı → ORTA.
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 104
+set button1 Height 24
+set button2 Width 120
+set button2 Height 32
+wait 30
+draghold button1 0 2
+wait 40
+snaplines /tmp/v812_1.txt
+screenshot /tmp/v812_1.bmp
+release
+wait 25
+objsize button1 /tmp/v812_1_sizes.txt
+objsize button2 /tmp/v812_1_sizes.txt
+save /tmp/v812_1.imgod
+quit

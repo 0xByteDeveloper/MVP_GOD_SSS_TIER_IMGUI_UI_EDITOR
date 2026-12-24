@@ -69,9 +69,27 @@
 //    * dirX/dirY canvas'tan gelmeye DEVAM EDER — ama artık aday ELEMEZ,
 //      yalnız BERABERLİKLERİ çözer (x2 senaryosu ve v8.8 düşüşü aynen sürer).
 //
+//  v8.12 — SNAPLINE > GRID (kullanıcı: "boyutlar buton1 120x32, buton2 104x24
+//    olunca ORTALAMA olmuyor — sadece üst ve alt kenar oluyor; ORTA da
+//    olabilmeli"; GERÇEK kullanımda ızgara snap'i AÇIK):
+//    * KÖK NEDEN canvas'taydı (snap.h değil): ızgara yuvarlaması snap
+//      hesabından ÖNCE uygulanıyordu. GRID_SIZE=8'de g.t daima 8'in katına
+//      yuvarlanıyor; 32/24 yükseklik farkında ORTA durak = üst + 4 = 324
+//      (8'in katı DEĞİL) olduğundan HAM fare oraya asla varamıyor, üst(320)
+//      ve alt(328) durakları d=0 ile kazanıyordu. v8.11 E2E testleri
+//      "snap off" ile yapıldığından bu eksik testte görünmüyordu.
+//    * ÇÖZÜM (canvas.cpp v8.12 akışı): 1) HAM konum (grid'siz) uygula;
+//      2) snap adaylarını HAM konumdan hesapla; 3) o eksende aday VARSA
+//      snap düzeltmesini uygula ve grid'i EZ (VS: snapline > snap-to-grid),
+//      aday YOKSA klasik grid yuvarlaması. Böylece grid'e uymayan duraklar
+//      (324, 316, ...) da SIRALI durak ilerlemesine katılır.
+//    * snap.h (bu dosya) DEĞİŞMEDİ — Calc/Dirs/Collect mantığı v8.11'deki
+//      gibi; yalnız çağıran taraf (canvas.cpp) düzeltildi.
+//
 //  Başlıksız/bağımlılıksız saf fonksiyon → tests/test_v88_logic.cpp,
-//  tests/test_v89_logic.cpp, tests/test_v810_logic.cpp ve
-//  tests/test_v811_logic.cpp birim testlerinde doğrudan kullanılır.
+//  tests/test_v89_logic.cpp, tests/test_v810_logic.cpp,
+//  tests/test_v811_logic.cpp ve tests/test_v812_logic.cpp birim testlerinde
+//  doğrudan kullanılır.
 // ============================================================================
 #pragma once
 

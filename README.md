@@ -1,4 +1,4 @@
-# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.10)
+# IMGUI GOD SSS TIER — UI Editör + VS2019 Proje Oluşturucu + DERLEME MERKEZİ (v8.12)
 
 M2GodWin32 Faz 2.30 evreninin **saf Dear ImGui** dönüşümü: WYSIWYG form tasarımcısı +
 kod üreticisi + **Proje Yöneticisi**. Editör tamamen ImGui ile çizilir; ürettiği projeler
@@ -93,6 +93,29 @@ tests/                17 Wine senaryosu + mantık testleri (v7..v8.4) + make_sdk
 ```
 
 ## Sürüm notları
+- v8.12: **SNAPLINE > IZGARA** (kullanıcı: "boyutlar buton1 120x32, buton2 104x24
+  olunca ORTALAMA olmuyor — sadece üst ve alt kenar oluyor; ORTA da olabilmeli").
+  **KÖK NEDEN:** ızgara (GRID_SIZE=8) yumuşatması snap hesabından ÖNCE
+  uygulanıyordu; 32/24 yükseklik farkında ORTA durak = üst+4 = 324 sekizin
+  katı OLMADIĞINDAN fare oraya hiç gelemiyor, üst(320)/alt(328) d=0 ile
+  kazanıyordu (v8.11 e2e'leri "snap off" ile yapıldığından eksik testte
+  görünmüyordu). **ÇÖZÜM (src/canvas.cpp):** VS kuralı — 1) HAM konum;
+  2) snap adayları HAM'dan; 3) aday VARSA ızgarayı EZER, aday YOKSA klasik
+  8'lik yuvarlama. Sıralı duraklar (320/324/328, 320/316/312), beraberlikte
+  yön, çoklu çizgiler, ALT-geçici-kapatma HEP korundu.
+  **Doğrulama:** birim test_v812_logic 30 PASS (eski akış ORTA'yı kaçırıyor /
+  yenisi yakalıyor kanıtı dahil); Wine e2e IZGARA AÇIK 11 PASS (324, 328,
+  316 — 316 ızgaraya uymaz! — ve ızgara korunumu 320); regresyon v8.8=47,
+  v8.9=36, v8.10=50, v8.11=27 birim + v8.11 e2e 21 PASS; x11snap görsel
+  kanıtı (turuncu merkez hattı ızgara açıkken yakalanır).
+- v8.11: **SIRALI DURAK (üst→ORTA→alt) + Ctrl+Z/Y ODAĞI** (kullanıcı: "üstten
+  aşağı kaydırınca ALT değil ORTA'yı ayarlatsın; yine aşağı indirirsem ALT
+  kenarı ayarlatsın; aşağıdan yukarı da aynı şekilde" + "Ctrl+Z/Y son değişen
+  NESNE odaklanmalı, formu değil"). v8.9 diktatörlüğü kaldırıldı: en yakın
+  aday kazanır, YÖN yalnız BERABERLİKTE bağlar (çeken kazanır) → 320/324/328
+  durakları sırayla, hiçbiri atlanmaz; Ctrl+Z/Y imza farkıyla değişen nesneyi
+  (silinense geri döndüğü nesneyi) odaklar, form değiştiyse FORM kalır.
+  Birim 27+25 PASS; e2e 21 PASS (v812 paketinde test_v811_* sürüyor).
 - v8.10: **ÇOKLU KILAVUZ + ORTAYA (MERKEZ) HİZASI** (kullanıcı: "aynı boyutlardaki
   butonlarda tek çizgi gözüküyor — yataydaysa hem ÜST hem ALT, dikeydeyse hem
   SOL hem SAĞ çizgi görünsün" + "otomatik eşitleme x/y'ye değil ORTAYA da

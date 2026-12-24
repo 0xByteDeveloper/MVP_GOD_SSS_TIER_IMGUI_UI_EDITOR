@@ -1,0 +1,13 @@
+# v8.12 KANIT 3 — TERS yön: sürüklenen 120x32 + hedef 104x24 → ORTA 316
+# (316 grid'e uymaz — snapline ızgarayı EZDİ, merkez hattı y=332 turuncu)
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 120
+set button1 Height 32
+set button2 Width 104
+set button2 Height 24
+wait 30
+draghold button1 0 -2
+wait 400
+quit

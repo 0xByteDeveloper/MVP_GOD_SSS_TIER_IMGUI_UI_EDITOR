@@ -111,6 +111,12 @@ if [ -f tests/test_v811_logic.cpp ]; then
     /tmp/test_v811
     [ "${PIPESTATUS[0]}" = "0" ] || exit 1
 fi
+if [ -f tests/test_v812_logic.cpp ]; then
+    echo "== v8.12 mantık testleri (SNAPLINE > GRID: 120x32+104x24 ORTA durak) =="
+    g++ -std=c++17 -Isrc -o /tmp/test_v812 tests/test_v812_logic.cpp
+    /tmp/test_v812
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
 if [ -f tests/test_v811_focus.cpp ]; then
     echo "== v8.11 odak testleri (Ctrl+Z/Y → son değişen nesneye odak) =="
     g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v811f tests/test_v811_focus.cpp $SRC $IMG

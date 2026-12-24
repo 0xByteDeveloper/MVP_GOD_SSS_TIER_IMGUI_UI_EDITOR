@@ -1299,14 +1299,26 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     s_snapGXs = snap::GuideSet{};  s_snapGYs = snap::GuideSet{};
     if (s_dragBody && mpOk && ImGui::IsMouseDown(0)) {
         ImVec2 d(mp.x - s_dragStart.x, mp.y - s_dragStart.y);
+        // ---- v8.12: 1) HAM konum (grid'siz) — snap adayları bundan değerlendirilir ----
+        // ESKİ akış grid'i snap'ten ÖNCE uyguluyordu: GRID_SIZE=8'de g.t daima
+        // 8'in katına yuvarlanıyordu; 32/24 yükseklik farkında duraklar
+        // ÜST 320 / ORTA 324 / ALT 328 olduğundan ORTA (8'in katı DEĞİL) asla
+        // yakalanamıyor, üst/alt d=0 ile kazanıyordu (kullanıcı: "sadece üst ve
+        // alt kenar oluyor, ORTA da olabilmeli" — 120x32 + 104x24 senaryosu).
+        // VS kuralı: snapline adayı HAM konumdan yarışır; yakalarsa grid'i
+        // EZER (snapline > snap-to-grid), yakalamazsa grid yuvarlaması geçerli.
         for (auto& kv : s_dragOrig) {
             Ctrl* c = kv.first;
-            int nx = kv.second.first + (int)d.x, ny = kv.second.second + (int)d.y;
-            if (g_snapEnabled) { nx = (nx + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE; ny = (ny + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE; }
-            c->x = nx; c->y = ny;
+            c->x = kv.second.first  + (int)d.x;
+            c->y = kv.second.second + (int)d.y;
         }
         g_modelDirty = true;
-        // ---- v8.8 snapline hizalaması (ızgara yumuşatmasından SONRA → hizalama kazanır) ----
+        bool snapX = false, snapY = false;   // o eksende snap ADAYI var mı (d=0 dâhil)
+        int ix = 0, iy = 0;                  // snap düzeltmeleri (yuvarlanmış)
+        std::vector<snap::Rect> tg;          // hedefler (kılavuz toplama için de)
+        // ---- v8.12: snapline hizalaması — HAM konumdan; grid YALNIZ snap yoksa ----
+        // (v8.8 kuralı "hizalama kazan" burada DAHA DA GÜÇLÜDÜR: snapline grid'i ezer;
+        //  eski akış grid'i ÖNCE uygulayıp adayları grid'li konumdan yarıştırıyordu)
         // v8.11 YÖN KURALI (güncellendi): sürükleme yönü = başlangıçtan ŞU ANA
         // net fare deltası (d) — snap::Calc içinde EN YAKIN aday kazanır; yön
         // (yukarı/aşağı/sola/sağa) yalnız BERABERLİKLERİ çözer: sürükleme
@@ -1335,7 +1347,6 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
                        if (rc.r > g.r) g.r = rc.r; if (rc.b > g.b) g.b = rc.b; }
             }
             // hedefler: sürüklenmeyen GÖRÜNÜR nesneler (etkin/klip'li dikdörtgen)
-            std::vector<snap::Rect> tg;
             for (auto& r : s_hitRects) {
                 if (r.tray || !r.c || draggedOrChild(r.c)) continue;
                 ImVec2 emin, emax;
@@ -1353,14 +1364,41 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
             snap::Result sr = snap::Calc(g, tg.data(), (int)tg.size(),
                                           (float)m.formW, (float)m.formH, 6.0f,
                                           dirX, dirY);
-            int ix = (int)(sr.dx < 0 ? sr.dx - 0.5f : sr.dx + 0.5f);   // yuvarla
-            int iy = (int)(sr.dy < 0 ? sr.dy - 0.5f : sr.dy + 0.5f);
-            for (auto& kv : s_dragOrig) { kv.first->x += ix; kv.first->y += iy; }
-            // v8.10: UYGULANMIŞ hizalamanın TÜM kılavuzlarını topla — eş boyutlu
-            // nesnede üst+alt (sol+sağ) çizgilerin İKİSİ de görünür (kullanıcı
-            // talebi); merkez hattı (label↔button metin) kendine has renkte.
-            snap::Rect gs{ g.l + (float)ix, g.t + (float)iy,
-                           g.r + (float)ix, g.b + (float)iy };
+            snapX = sr.gx.active;   // X'te aday var (d=0 olsa da hizada oturur)
+            snapY = sr.gy.active;   // Y'te aday var
+            ix = (int)(sr.dx < 0 ? sr.dx - 0.5f : sr.dx + 0.5f);   // yuvarla
+            iy = (int)(sr.dy < 0 ? sr.dy - 0.5f : sr.dy + 0.5f);
+        }
+        // ---- v8.12: 2) SON GEÇİŞ — o eksende snap VARSA grid'i EZ, yoksa grid yuvarla ----
+        // Böylece grid'e uymayan ORTA durak (ör. 324) de yakalanır; snap hiç
+        // yoksa davranış eskisiyle birebir (grid'li taşıma). KeyAlt basılıyken
+        // snap yok sayılır → grid yine uygulanır (VS'deki gibi).
+        for (auto& kv : s_dragOrig) {
+            Ctrl* c = kv.first;
+            if (snapX) c->x += ix;
+            else if (g_snapEnabled)
+                c->x = (kv.second.first  + (int)d.x + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE;
+            if (snapY) c->y += iy;
+            else if (g_snapEnabled)
+                c->y = (kv.second.second + (int)d.y + GRID_SIZE / 2) / GRID_SIZE * GRID_SIZE;
+        }
+        // ---- v8.12: 3) kılavuzlar UYGULANMIŞ (nihai) konumdan toplanır ----
+        // v8.10: UYGULANMIŞ hizalamanın TÜM kılavuzlarını topla — eş boyutlu
+        // nesnede üst+alt (sol+sağ) çizgilerin İKİSİ de görünür (kullanıcı
+        // talebi); merkez hattı (label↔button metin) kendine has renkte.
+        if (snapX || snapY) {
+            snap::Rect gs; bool gFirst = true;
+            for (auto& kv : s_dragOrig) {
+                Ctrl* c = kv.first;
+                float w = c->w ? (float)c->w : 60.0f, h = c->h ? (float)c->h : 20.0f;
+                for (auto& r : s_hitRects)
+                    if (r.c == c && !r.tray) { w = r.rmax.x - r.rmin.x; h = r.rmax.y - r.rmin.y; break; }
+                ImVec2 a = CtrlAbsPos(c);
+                snap::Rect rc{ a.x, a.y, a.x + w, a.y + h };
+                if (gFirst) { gs = rc; gFirst = false; }
+                else { if (rc.l < gs.l) gs.l = rc.l; if (rc.t < gs.t) gs.t = rc.t;
+                       if (rc.r > gs.r) gs.r = rc.r; if (rc.b > gs.b) gs.b = rc.b; }
+            }
             snap::Collect(gs, tg.data(), (int)tg.size(),
                           (float)m.formW, (float)m.formH, 0.75f,
                           s_snapGXs, s_snapGYs);

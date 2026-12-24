@@ -1,0 +1,13 @@
+# v8.12 KANIT 1 — grid AÇIK, ORTA durak (324) merkez hattı turuncu
+# draghold release'siz → çizgi ekranda KALIR (x11snap dışarıdan çeker)
+form 800 600
+add Button 240 320
+add Button 369 320
+set button1 Width 104
+set button1 Height 24
+set button2 Width 120
+set button2 Height 32
+wait 30
+draghold button1 0 2
+wait 400
+quit
