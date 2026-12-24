@@ -152,20 +152,89 @@ void Model::PushUndo() {
     redo.clear();
     g_modelDirty = true;
 }
+// v8.11 — seçimi İSİMLE sakla/geri koy (Restore tüm Ctrl* işaretçilerini
+// öldürdüğünden seçim geri yükleme sonrası isimlerle yaşar)
+std::vector<std::string> Model::SelectionNames() const {
+    std::vector<std::string> v;
+    for (Ctrl* c : selList) v.push_back(c->name);
+    return v;
+}
+void Model::RestoreSelectionNames(const std::vector<std::string>& names) {
+    std::vector<Ctrl*> list;
+    for (const std::string& nm : names) {
+        Ctrl* c = FindByName(nm);
+        if (c) list.push_back(c);
+    }
+    if (!list.empty()) SetSelection(list);   // boşsa formda kal (zaten form)
+}
+// v8.11 — iki anlık görüntü arasındaki farktan "son değişen nesne"yi bul ve
+// seç. fromJs = budanılan durum, toJs = geri yüklenen durum. Kontrol imzası =
+// kontrolün tüm JSON'u (anahtar sırası Snapshot'ta sabit, Props/Events std::map
+// → alfabetik → iki taraf da aynı dizgiyi verir; dizgi karşılaştırması güvenli).
+//   * geri yüklenen durumda YENİ/imzası değişmiş nesne → odak (silme geri alımı,
+//     taşıma, boyut, özellik, ad değişimi...). Çoklu değişim → hepsi seçilir.
+//   * nesneler aynıysa ama FORM farklıysa (ClientSize/Text/olay...) → FORM odak.
+//   * hiçbir fark yoksa (no-op geri alma) → false döner; çağıran önceki seçimi
+//     isimle korur.
+bool Model::FocusChangedBetween(const std::string& fromJs, const std::string& toJs) {
+    bool okA = false, okB = false;
+    json::Value a = json::Parse(fromJs, &okA);
+    json::Value b = json::Parse(toJs, &okB);
+    if (!okA || !okB) return false;
+    auto SigsOf = [](const json::Value& root, std::map<std::string, std::string>& out) {
+        const json::Value& cs = root.Get(L"Ctrls");
+        if (cs.t == json::Value::ARR)
+            for (const auto& cv : cs.arr)
+                out[WideStrToUtf8(cv.Get(L"Name").AsStr())] = json::Stringify(cv, false);
+    };
+    std::map<std::string, std::string> sigA, sigB;
+    SigsOf(a, sigA); SigsOf(b, sigB);
+    std::vector<Ctrl*> hits;
+    const json::Value& csB = b.Get(L"Ctrls");
+    if (csB.t == json::Value::ARR) {
+        for (const auto& cv : csB.arr) {                       // z-sırasıyla
+            std::string nm = WideStrToUtf8(cv.Get(L"Name").AsStr());
+            auto it = sigA.find(nm);
+            if (it == sigA.end() || it->second != sigB[nm]) {  // yeni ya da değişmiş
+                Ctrl* c = FindByName(nm);
+                if (c) hits.push_back(c);
+            }
+        }
+    }
+    if (!hits.empty()) { SetSelection(hits); return true; }
+    // nesneler aynı — FORM değişmiş mi? (kullanıcı: "formu değiştirmiş olsam
+    // formu focused yapabilirdin" — boyut/özellik/olay farkı formu seçer)
+    bool formDiffers =
+        json::Stringify(a.Get(L"FormProps"),  false) != json::Stringify(b.Get(L"FormProps"),  false) ||
+        json::Stringify(a.Get(L"FormEvents"), false) != json::Stringify(b.Get(L"FormEvents"), false) ||
+        (int)a.Get(L"FormW").AsNum(-1) != (int)b.Get(L"FormW").AsNum(-2) ||
+        (int)a.Get(L"FormH").AsNum(-1) != (int)b.Get(L"FormH").AsNum(-2);
+    if (formDiffers) { SelectForm(); return true; }
+    return false;                                               // fark yok — seçimi koru
+}
 bool Model::Undo() {
     if (undo.empty()) return false;
-    redo.push_back(Snapshot());
-    std::string js = undo.back();
+    std::vector<std::string> keepSel = SelectionNames();        // v8.11: seçim isimle
+    std::string cur = Snapshot();                               // budanılan durum
+    redo.push_back(cur);
+    std::string js = undo.back();                               // geri yüklenecek
     undo.pop_back();
     Restore(js);
+    // v8.11 — Ctrl+Z sonrası odak SON DEĞİŞEN nesnede (formda değil);
+    // fark bulunamadıysa seçim olduğu gibi korunur
+    if (!FocusChangedBetween(cur, js)) RestoreSelectionNames(keepSel);
     return true;
 }
 bool Model::Redo() {
     if (redo.empty()) return false;
-    undo.push_back(Snapshot());
-    std::string js = redo.back();
+    std::vector<std::string> keepSel = SelectionNames();        // v8.11: seçim isimle
+    std::string cur = Snapshot();                               // budanılan durum
+    undo.push_back(cur);
+    std::string js = redo.back();                               // ileri yüklenecek
     redo.pop_back();
     Restore(js);
+    // v8.11 — Ctrl+Y de aynı kural: yeniden uygulanan değişikliğin nesnesi odak
+    if (!FocusChangedBetween(cur, js)) RestoreSelectionNames(keepSel);
     return true;
 }
 void Model::Restore(const std::string& js) {

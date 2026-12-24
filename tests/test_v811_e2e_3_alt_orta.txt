@@ -1,0 +1,21 @@
+# v8.11 E2E — 3/4: ALT hizadan yukarı → ORTA durak (yön kanıtı: 2'nin AYNISI
+# ham konum, TERS yön → TERS durak)
+# Kullanıcı: "aşağıdan yukarı da aynı şekilde — orta olayını öğrensin"
+# button1 120x24 @ (240,328)'den -2 px YUKARI (ham 326 — 2. testle AYNI ham
+# konum!): alt(+2) ↔ orta(-2) beraberliği; yön YUKARI → ORTA'yı çeken
+# kazanır → y=324 (2. test AŞAĞI sürükleyip 328 yapmıştı — EŞİTLİK yaşar).
+form 800 600
+add Button 240 328
+add Button 369 320
+set button1 Height 24
+set button2 Height 32
+snap off
+wait 30
+draghold button1 0 -2
+wait 40
+snaplines /tmp/v811_3.txt
+screenshot /tmp/v811_3.bmp
+release
+wait 25
+save /tmp/v811_3.imgod
+quit

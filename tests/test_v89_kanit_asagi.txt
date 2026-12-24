@@ -4,7 +4,7 @@ add Button 240 60
 set button2 Height 34
 snap off
 wait 30
-draghold button1 0 42
+draghold button1 0 46
 wait 100000
 release
 wait 30

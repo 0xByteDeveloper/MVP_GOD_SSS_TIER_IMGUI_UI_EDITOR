@@ -1,33 +1,38 @@
 // ============================================================================
-//  test_v89_logic.cpp — v8.9 doğrulamaları
-//   SNAPLINE YÖN KURALI — kullanıcı: "bazı objeler alt kenara, bazı objeler
-//   üst kenarına göre hizalıyordu; bu eşit olmalı — yukarı sürüklüyorsam
-//   yukarı kenar, aşağı sürüklüyorsam aşağı kenar gibi. Bu konuda eşitsizlik
-//   ve eksiklik var, düzelt."
+//  test_v89_logic.cpp — v8.9 doğrulamaları (v8.11 kuralına göre güncellendi)
+//   SNAPLINE YÖN KURALI — v8.9 kullanıcı talebi:
+//   "bazı objeler alt kenara, bazı objeler üst kenarına göre hizalıyordu; bu
+//    eşit olmalı — yukarı sürüklüyorsam yukarı kenar, aşağı sürüklüyorsam
+//    aşağı kenar gibi. Bu konuda eşitsizlik ve eksiklik var, düzelt."
 //
-//   KÖK NEDEN (v8.8): üst/alt/merkez adayları arasından SALT EN YAKIN
-//   kazanıyordu. Boyları biraz farklı nesnelerde (Δh ≤ 12 px) aynı bölgede
-//   üst/alt/merkezin ÜÇÜ birden eşik içinde kalıyor; 1 px'lik fare oynaması
-//   kazanan kenarı üst↔merkez↔alt arasında ZIPLATIYORDU ("bazı objeler alt
-//   kenara, bazıları üst kenara" hissi tam olarak buydu).
+//   v8.9 ÇÖZÜMÜ (TARİHÇE): sürükleme yönü kenarı ZORLA kazandırıyordu —
+//   "yön kenarı eşiği içindeyse KESİN kazanır". Bu, eşitsizliği bitirdi ama
+//   v8.11'de kullanıcı yeni bir eksiklik bildirdi:
+//   "üst konumdan aşağı kaydırınca ALT değil ORTA'yı ayarlatsın; yine aşağı
+//    indirirsem ALT kenarı ayarlatsın; aşağıdan yukarı da AYNI ŞEKİLDE."
+//   Yani yön-kenarı diktatörlüğü ORTA durağı ATIYORDU (tek yönlü sürüklemede
+//   kazanan kenar ASLA değişmediği için ara duraklara uğranmıyordu).
 //
-//   v8.9 KURALI: sürükleme YÖNÜ (eksen başına net fare deltası) kenarı
-//   seçtirir — yukarı → ÜST, aşağı → ALT, sola → SOL, sağa → SAĞ kenar
-//   eşiği içindeyse KESİN kazanır (merkez/öteki kenar daha yakın olsa bile).
-//   Yön kenarı hiçbir hedefte yakında değilse v8.8 "en yakın" düşüşü
-//   (x2 senaryosu korunur: sağa sürüklerken sol kenar hizalanabilir).
+//   v8.11 ÇÖZÜMÜ (BU TESTİN BEKLEDİĞİ KURAL):
+//   * TÜM adaylar (üst/merkez/alt, sol/merkez/sağ, form dahil) tek havuzda;
+//     EN YAKIN kazanır (v8.8 özü — deterministik, titreşim yok).
+//   * YÖN yalnız BERABERLİKLERİ (±0.01) çözer: sürükleme yönüne ÇEKEN aday
+//     geri çekeni ezer. v8.9'un "eşitlik" talebi burada yaşar:
+//     aynı konum, ters yön → ters durak (A/B bölümleri).
+//   * Düşüş korunur: yön kenarı eşik dışıysa en yakın aday (C/D bölümleri —
+//     x2 senaryosu: sağa sürüklerken sol kenar hizalanabilir).
 //
-//   A) Yön kenarı baskınlığı (Y): belirsiz bölgede yukarı→üst, aşağı→alt
-//   B) AYNI konum + TERS yön → TERS kenar (kullanıcının "eşitlik" talebi)
-//   C) Düşüş: yön kenarı eşik dışı → en yakın aday (v8.8/x2 korunur)
-//   D) Hareketsiz eksen (dir=0) → saf v8.8 "en yakın kazanır"
-//   E) ZIPLAMA YOK: tek yönlü sürükleme boyunca kazanan kenar SABİT
-//      (v8.8'deki üst→merkez→alt salınımı belgelenir ve yok edilir)
-//   F) X ekseni aynası (sola→sol, sağa→sağ)
-//   G) Form kenarı da yön kuralına uyar + düşüş
+//   A) BERABERLİKTE YÖN: üst↔orta ve orta↔alt beraberlik noktalarında yön
+//      durak seçer (yukarı → üst/orta, aşağı → orta/alt)
+//   B) EŞİTLİK: aynı konum + TERS yön → TERS durak (v8.9 talebi sürer)
+//   C) Düşüş: yön kenarı eşik DIŞI → en yakın aday (v8.8/x2 korunur)
+//   D) Yön kenarı hiç yoksa → yine en yakın aday
+//   E) SIRALI İLERLEME + TİTREME YOK: aşağı süpürmede üst→orta→alt SIRASI;
+//      sabit konumda sonuç deterministik
+//   F) X ekseni aynası (beraberlikte sola→SOL, sağa→SAĞ/merkez)
+//   G) Form kenarı hedefi + düşüş
 //   H) Aday yoksa yapışma yok (regresyon guard)
-//   I) Editör kaynağı entegrasyonu (canvas.cpp yön hesaplar + snap::Calc'e
-//      geçirir; snap.h v8.9; v8.8 imzaları yerinde)
+//   I) Editör kaynağı entegrasyonu (canvas.cpp + snap.h; v8.11 işaretleri)
 // ============================================================================
 #include "../src/snap.h"
 #include <cstdio>
@@ -58,35 +63,44 @@ static bool HAS(const std::string& f, const std::string& needle) {
 int main() {
     using namespace snap;
 
-    // Sahne: hedef 100..200 × 50..80 (100×30; merkez x=150, y=65)
+    // Sahne: hedef 100..200 × 50..80 (100×30; merkez y=65)
     Rect tg1{ 100, 50, 200, 80 };
-    // Grup: 60×24 — hedeften 6 px kısa (kullanıcının "eşitsizlik" bölgesi:
-    // üst/alt/merkez adaylarının HEPSİ eşik içinde kalabiliyor)
+    // Grup: 60×24 — duraklar (grup üstü için): ÜST 50 / ORTA 53 / ALT 56
 
-    printf("== A) Yön kenarı BASKIN (belirsiz bölge; hepsi ≤6 px içinde) ==\n");
-    float dyUp = 0, dyDown = 0;
-    float posUp = 0, posDown = 0;
+    printf("== A) BERABERLİKTE YÖN — durakları yön seçer ==\n");
     {
-        Rect g{ 300, 52, 360, 76 };   // üst -2, alt +4, merkez +1 — üçü de içinde
-        Result rUp    = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, -1);   // YUKARI
-        Result rDown  = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, +1);   // AŞAĞI
-        Result rStill = Calc(g, &tg1, 1, 430, 460, 6.0f, 0,  0);   // hareketsiz
-        dyUp = rUp.dy; dyDown = rDown.dy;
-        posUp = rUp.gy.pos; posDown = rDown.gy.pos;
-        ck("YUKARI sürükleme → ÜST kenar kazanır (dy=-2, çizgi y=50)",
-           rUp.gy.active && FEQ(rUp.dy, -2.0f) && FEQ(rUp.gy.pos, 50.0f));
-        ck("AŞAĞI sürükleme → ALT kenar kazanır (dy=+4, çizgi y=80)",
-           rDown.gy.active && FEQ(rDown.dy, 4.0f) && FEQ(rDown.gy.pos, 80.0f));
-        ck("hareketsiz eksen → v8.8: en yakın (merkez, dy=+1, çizgi y=65)",
-           rStill.gy.active && FEQ(rStill.dy, 1.0f) && FEQ(rStill.gy.pos, 65.0f));
+        // üst↔orta beraberliği: ham 51.5 — üst(-1.5) ile orta(+1.5) eşit
+        Rect g{ 300, 51.5f, 360, 75.5f };
+        Result rUp   = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, -1);   // YUKARI
+        Result rDown = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, +1);   // AŞAĞI
+        Result rStill= Calc(g, &tg1, 1, 430, 460, 6.0f, 0,  0);   // hareketsiz
+        ck("YUKARI sürükleme → ÜST kenara çeker (dy=-1.5, çizgi y=50)",
+           rUp.gy.active && FEQ(rUp.dy, -1.5f) && FEQ(rUp.gy.pos, 50.0f));
+        ck("AŞAĞI sürükleme → ORTAYA çeker (dy=+1.5, çizgi y=65)",
+           rDown.gy.active && FEQ(rDown.dy, 1.5f) && FEQ(rDown.gy.pos, 65.0f));
+        ck("hareketsiz eksen → KindPrio: merkez (dy=+1.5, çizgi y=65)",
+           rStill.gy.active && FEQ(rStill.dy, 1.5f) && FEQ(rStill.gy.pos, 65.0f));
+        // orta↔alt beraberliği: ham 54.5 — orta(-1.5) ile alt(+1.5) eşit
+        Rect g2{ 300, 54.5f, 360, 78.5f };
+        Result rD2 = Calc(g2, &tg1, 1, 430, 460, 6.0f, 0, +1);    // AŞAĞI
+        Result rU2 = Calc(g2, &tg1, 1, 430, 460, 6.0f, 0, -1);    // YUKARI
+        ck("AŞAĞI sürükleme → ALT kenara çeker (dy=+1.5, çizgi y=80)",
+           rD2.gy.active && FEQ(rD2.dy, 1.5f) && FEQ(rD2.gy.pos, 80.0f));
+        ck("YUKARI sürükleme → ORTAYA çeker (dy=-1.5, çizgi y=65)",
+           rU2.gy.active && FEQ(rU2.dy, -1.5f) && FEQ(rU2.gy.pos, 65.0f));
     }
 
-    printf("== B) EŞİTLİK: aynı konum, ters yön → ters kenar ==\n");
-    ck("yukarı ≠ aşağı sonucu (kural yönü izliyor)", !FEQ(dyUp, dyDown) && !FEQ(posUp, posDown));
-    ck("yukarı→üst(50), aşağı→alt(80) — kullanıcının istediği eşitlik",
-       FEQ(posUp, 50.0f) && FEQ(posDown, 80.0f));
+    printf("== B) EŞİTLİK: aynı konum, ters yön → ters durak ==\n");
+    {
+        Rect g{ 300, 51.5f, 360, 75.5f };
+        Result rU = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, -1);
+        Result rD = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, +1);
+        ck("yukarı(üst 50) ≠ aşağı(orta 65) — v8.9'un eşitlik talebi "
+           "beraberlikte yaşıyor (v8.11)", FEQ(rU.gy.pos, 50.0f) && FEQ(rD.gy.pos, 65.0f));
+        ck("sonuçlar YÖN İZLİYOR (posUp != posDown)", !FEQ(rU.gy.pos, rD.gy.pos));
+    }
 
-    printf("== C) Düşüş: yön kenarı eşik DIŞI → v8.8 en yakın (x2 korunur) ==\n");
+    printf("== C) Düşüş: yön kenarı eşik DIŞI → en yakın aday (x2 korunur) ==\n");
     {
         Rect g{ 300, 60, 360, 84 };   // üst -10 (DIŞ), alt -4 (iç), merkez -7 (DIŞ)
         Result r = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, -1);   // yukarı sürüklüyoruz
@@ -94,56 +108,69 @@ int main() {
            r.gy.active && FEQ(r.dy, -4.0f) && FEQ(r.gy.pos, 80.0f));
     }
 
-    printf("== D) Yön kenarı hiç yoksa → düşüş yine en yakın aday ==\n");
+    printf("== D) Yön kenarı hiç yoksa → yine en yakın aday ==\n");
     {
         Rect g{ 300, 48, 360, 72 };   // üst +2 (iç), alt +8 (DIŞ), merkez +5 (iç)
         Result rDown = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, +1);  // aşağı: alt yok
-        ck("aşağı sürüklerken alt kenar DIŞ → düşüş üst/merkezden en yakın (üst, dy=+2)",
+        ck("aşağı sürüklerken alt kenar DIŞ → en yakın (üst, dy=+2)",
            rDown.gy.active && FEQ(rDown.dy, 2.0f) && FEQ(rDown.gy.pos, 50.0f));
     }
 
-    printf("== E) ZIPLAMA YOK — tek yönlü sürüklemede kenar SABİT ==\n");
+    printf("== E) SIRALI İLERLEME + TİTREME YOK ==\n");
     {
-        // Δh=6 senaryosu: v8.8 (dir=0) y=48→52→56'da kazanan kenarı
-        // üst→merkez→alt olarak DEĞİŞTİRİYORDU (eşitsizlik!). v8.9'da yukarı
-        // sürükleme boyunca hep ÜST kazanır.
-        float posV88[3] = { 0, 0, 0 }, posV89Up[3] = { 0, 0, 0 };
+        // Δh=6 senaryosu (duraklar 50/53/56): v8.8'in saf "en yakın"ı üst→orta→alt
+        // SIRASI veriyordu; v8.9 bunu tek kenara SABİTLİYORDU (ara duraklar
+        // atlanıyordu); v8.11 sırayı GERİ getirdi + beraberlikleri YÖN çözdü.
+        // Aşağı süpürme (dirY=+1): 48→50, 52→53, 56→56 (sıralı, atlama yok)
+        float posDown[3] = { 0, 0, 0 }, posUp[3] = { 0, 0, 0 };
         float ys[3] = { 48.0f, 52.0f, 56.0f };
         for (int i = 0; i < 3; ++i) {
             Rect g{ 300, ys[i], 360, ys[i] + 24 };
-            Result r0  = Calc(g, &tg1, 1, 430, 460, 6.0f, 0,  0);   // v8.8
-            Result rUp = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, -1);   // v8.9 yukarı
-            posV88[i] = r0.gy.active ? r0.gy.pos : -1;
-            posV89Up[i] = rUp.gy.active ? rUp.gy.pos : -1;
+            Result rD = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, +1);
+            Result rU = Calc(g, &tg1, 1, 430, 460, 6.0f, 0, -1);
+            posDown[i] = rD.gy.active ? rD.gy.pos : -1;
+            posUp[i]   = rU.gy.active ? rU.gy.pos : -1;
         }
-        ck("v8.8 belgesi: kazanan kenar üst(50)→merkez(65)→alt(80) ZIPLIYORDU",
-           FEQ(posV88[0], 50.0f) && FEQ(posV88[1], 65.0f) && FEQ(posV88[2], 80.0f));
-        ck("v8.9 yukarı: üç konumda da hep ÜST kenar (50/50/50) — sabit",
-           FEQ(posV89Up[0], 50.0f) && FEQ(posV89Up[1], 50.0f) && FEQ(posV89Up[2], 50.0f));
-        // aşağı sürükleme: alt kenar iç olduğu her konumda ALT kazanır
-        Rect g52{ 300, 52, 360, 76 }, g56{ 300, 56, 360, 80 };
-        Result rD52 = Calc(g52, &tg1, 1, 430, 460, 6.0f, 0, +1);
-        Result rD56 = Calc(g56, &tg1, 1, 430, 460, 6.0f, 0, +1);
-        ck("v8.9 aşağı: alt kenar içindeyken hep ALT (80/80) — sabit",
-           FEQ(rD52.gy.pos, 80.0f) && FEQ(rD56.gy.pos, 80.0f));
+        ck("aşağı süpürme: üst(50)→orta(65)→alt(80) SIRALI duraklar",
+           FEQ(posDown[0], 50.0f) && FEQ(posDown[1], 65.0f) && FEQ(posDown[2], 80.0f));
+        ck("yukarı süpürme de SIRALI (50/65/80)",
+           FEQ(posUp[0], 50.0f) && FEQ(posUp[1], 65.0f) && FEQ(posUp[2], 80.0f));
+        // TİTREME YOK: aynı girdi 10 kez → hep aynı kazanan
+        Rect g52{ 300, 52, 360, 76 };
+        Result first = Calc(g52, &tg1, 1, 430, 460, 6.0f, 0, +1);
+        bool stable = true;
+        for (int i = 0; i < 10; ++i) {
+            Result r = Calc(g52, &tg1, 1, 430, 460, 6.0f, 0, +1);
+            if (!FEQ(r.dy, first.dy) || !FEQ(r.gy.pos, first.gy.pos)) stable = false;
+        }
+        ck("sabit konum 10 çağrı → aynı sonuç (beraberlik kuralı kesin)", stable);
     }
 
-    printf("== F) X ekseni aynası (sola→SOL, sağa→SAĞ) ==\n");
+    printf("== F) X ekseni aynası (beraberlikte sola→SOL, sağa→SAĞ) ==\n");
     {
-        Rect tgX{ 100, 50, 166, 80 };            // genişlik 66 (gruptan +6)
-        Rect g{ 104, 300, 164, 340 };            // sol -4, sağ +2, merkez -1
+        Rect tgX{ 100, 50, 166, 80 };                 // genişlik 66 (gruptan +6)
+        // sol↔merkez beraberliği: ham x=101.5 (sol -1.5, merkez +1.5)
+        Rect g{ 101.5f, 300, 161.5f, 340 };
         Result rL  = Calc(g, &tgX, 1, 430, 460, 6.0f, -1, 0);   // SOLA
         Result rR  = Calc(g, &tgX, 1, 430, 460, 6.0f, +1, 0);   // SAĞA
         Result r0  = Calc(g, &tgX, 1, 430, 460, 6.0f,  0, 0);   // hareketsiz
-        ck("SOLA sürükleme → SOL kenar (dx=-4, çizgi x=100)",
-           rL.gx.active && FEQ(rL.dx, -4.0f) && FEQ(rL.gx.pos, 100.0f));
-        ck("SAĞA sürükleme → SAĞ kenar (dx=+2, çizgi x=166)",
-           rR.gx.active && FEQ(rR.dx, 2.0f) && FEQ(rR.gx.pos, 166.0f));
-        ck("hareketsiz → v8.8 en yakın (merkez, dx=-1, çizgi x=133)",
-           r0.gx.active && FEQ(r0.dx, -1.0f) && FEQ(r0.gx.pos, 133.0f));
+        ck("SOLA sürükleme → SOL kenar (dx=-1.5, çizgi x=100)",
+           rL.gx.active && FEQ(rL.dx, -1.5f) && FEQ(rL.gx.pos, 100.0f));
+        ck("SAĞA sürükleme → merkez (dx=+1.5, çizgi x=133)",
+           rR.gx.active && FEQ(rR.dx, 1.5f) && FEQ(rR.gx.pos, 133.0f));
+        ck("hareketsiz → KindPrio merkez (dx=+1.5)",
+           r0.gx.active && FEQ(r0.dx, 1.5f) && FEQ(r0.gx.pos, 133.0f));
+        // merkez↔sağ beraberliği: ham x=104.5 (merkez -1.5, sağ +1.5)
+        Rect g2{ 104.5f, 300, 164.5f, 340 };
+        Result rR2 = Calc(g2, &tgX, 1, 430, 460, 6.0f, +1, 0);   // SAĞA
+        Result rL2 = Calc(g2, &tgX, 1, 430, 460, 6.0f, -1, 0);   // SOLA
+        ck("SAĞA sürükleme → SAĞ kenar (dx=+1.5, çizgi x=166)",
+           rR2.gx.active && FEQ(rR2.dx, 1.5f) && FEQ(rR2.gx.pos, 166.0f));
+        ck("SOLA sürükleme → merkez (dx=-1.5, çizgi x=133)",
+           rL2.gx.active && FEQ(rL2.dx, -1.5f) && FEQ(rL2.gx.pos, 133.0f));
     }
 
-    printf("== G) Form kenarı da yön kuralına uyar + düşüş ==\n");
+    printf("== G) Form kenarı hedefi + düşüş ==\n");
     {
         Rect g{ 360, 300, 427, 340 };            // sağ kenar formW'ye +3
         Result rR = Calc(g, nullptr, 0, 430, 460, 6.0f, +1, 0);  // sağa
@@ -167,7 +194,7 @@ int main() {
         ck("tüm adaylar eşik dışı → yapışma yok", !r2.gy.active && FEQ(r2.dy, 0.0f));
     }
 
-    printf("== I) Editör kaynağı — v8.9/v8.10 entegrasyonu ==\n");
+    printf("== I) Editör kaynağı — v8.9/v8.10/v8.11 entegrasyonu ==\n");
     ck("canvas.cpp: sürükleme yönü hesaplanıyor (dirX/dirY)",
        HAS("src/canvas.cpp", "int dirX = 0, dirY = 0;"));
     ck("snap.h v8.10: ölü bölge ±1.5 (netDX/netDY < -dead)",
@@ -176,13 +203,15 @@ int main() {
        HAS("src/canvas.cpp", "snap::Dirs("));
     ck("canvas.cpp: yön snap::Calc'e geçiyor (dirX, dirY)",
        HAS("src/canvas.cpp", "dirX, dirY);"));
-    ck("canvas.cpp: v8.9 YÖN KURALI açıklaması",
-       HAS("src/canvas.cpp", "Y\303\226N KURALI"));
+    ck("canvas.cpp: YÖN KURALI açıklaması (v8.11'e güncellendi)",
+       HAS("src/canvas.cpp", "Y\303\226N KURALI") && HAS("src/canvas.cpp", "v8.11"));
     ck("canvas.cpp: v8.10 snap::Collect çağrısı (çoklu kılavuz)",
        HAS("src/canvas.cpp", "snap::Collect("));
-    ck("snap.h: v8.9 sürüm notu",          HAS("src/snap.h", "v8.9"));
-    ck("snap.h: v8.10 sürüm notu",         HAS("src/snap.h", "v8.10"));
-    ck("snap.h: yön kenarı baskınlığı",    HAS("src/snap.h", "Y\303\226N KENARI BASKINDIR"));
+    ck("snap.h: v8.9 sürüm notu (tarihçe)",          HAS("src/snap.h", "v8.9"));
+    ck("snap.h: v8.10 sürüm notu",                    HAS("src/snap.h", "v8.10"));
+    ck("snap.h: v8.11 SIRALI İLERLEME notu",          HAS("src/snap.h", "v8.11"));
+    ck("snap.h: yön yalnız BERABERLİKTE (PullsWithDir)",
+       HAS("src/snap.h", "PullsWithDir"));
     ck("snap.h: hedef dikdörtgeni DEĞERLE (scope-güvenli)",
        HAS("src/snap.h", "DE\304\236ERLE"));
     // v8.8 imzaları yerinde kalmalı (test_v88_logic.cpp geriye dönük uyum)

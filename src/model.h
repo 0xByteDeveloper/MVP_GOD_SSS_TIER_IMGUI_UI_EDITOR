@@ -88,6 +88,13 @@ public:
     std::deque<std::string> DetachRedo();
     void AttachUndo(std::deque<std::string> u, std::deque<std::string> r);
     void ClearUndo();
+    // v8.11 — Ctrl+Z/Y sonrası ODAK: son değişen NESNE seçilir (form değil);
+    // yalnız FORM'un kendisi değişmişse form seçilir (kullanıcı talebi).
+    // Seçimler geri yüklemeyle ölünce isimlerle taşınır; FocusChangedBetween
+    // iki anlık görüntü arasında değişen nesneleri bulur ve seçer.
+    std::vector<std::string> SelectionNames() const;
+    void RestoreSelectionNames(const std::vector<std::string>& names);
+    bool FocusChangedBetween(const std::string& fromJs, const std::string& toJs);
 
     // --- kontroller --------------------------------------------------------
     std::string UniqueName(const std::string& type);

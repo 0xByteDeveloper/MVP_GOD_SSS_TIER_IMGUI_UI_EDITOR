@@ -1,0 +1,17 @@
+# v8.11 E2E — ODAK 3/3: SİLİNEN nesne geri alınınca DÖNER ve odak ONDA
+# button2'yi sil (Del) → seçim boşalır (FOCUS:FORM); Ctrl+Z ile geri al →
+# button2 geri gelir VE odak button2'de olur (son değişen = silinen nesne).
+form 800 600
+add Button 40 40
+add Button 240 40
+select button2
+wait 20
+key del
+wait 15
+selfocus /tmp/v811_sil_sonrasi.txt
+save /tmp/v811_sil.imgod
+key z 1
+wait 15
+selfocus /tmp/v811_sil_geri.txt
+save /tmp/v811_sil_geri.imgod
+quit

@@ -105,4 +105,16 @@ if [ -f tests/test_v810_logic.cpp ]; then
     /tmp/test_v810
     [ "${PIPESTATUS[0]}" = "0" ] || exit 1
 fi
+if [ -f tests/test_v811_logic.cpp ]; then
+    echo "== v8.11 mantık testleri (SIRALI durak: üst→orta→alt; yön beraberlikte) =="
+    g++ -std=c++17 -Isrc -o /tmp/test_v811 tests/test_v811_logic.cpp
+    /tmp/test_v811
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
+if [ -f tests/test_v811_focus.cpp ]; then
+    echo "== v8.11 odak testleri (Ctrl+Z/Y → son değişen nesneye odak) =="
+    g++ -std=c++17 -Isrc -Iimgui -o /tmp/test_v811f tests/test_v811_focus.cpp $SRC $IMG
+    /tmp/test_v811f
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+fi
 echo "OK: tum mantik testleri tamam"

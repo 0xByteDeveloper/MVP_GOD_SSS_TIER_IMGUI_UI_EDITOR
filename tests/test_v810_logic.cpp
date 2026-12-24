@@ -176,16 +176,20 @@ int main() {
            !gy.e[0].active && !gy.e[1].active && !gy.e[2].active);
     }
 
-    printf("== H) v8.9 yön kuralı yerinde (regresyon) ==\n");
+    printf("== H) v8.11: en yakın kazanır — yön yalnız BERABERLİKTE (regresyon) ==\n");
     {
+        // v8.9'da burada "yön kenarı KESİN kazanır" denen konum vardı
+        // (aşağı → alt +4, yukarı → üst -2). v8.11'de kullanıcı ORTA ara
+        // durağı istedi: EN YAKIN kazanır (burada merkez, +1) — yön yalnız
+        // BERABERLİKLERİ çözer (bkz. test_v811_logic A/B, test_v89_logic A/B).
         Rect t89{ 100, 50, 200, 80 };                // v8.9 senaryo hedefi (30 px)
-        Rect g{ 300, 52, 360, 76 };                  // üst -2, alt +4, merkez +1
+        Rect g{ 300, 52, 360, 76 };                  // üst -2, merkez +1, alt +4
         Result rD = Calc(g, &t89, 1, 430, 460, 6.0f, 0, +1);
-        ck("AŞAĞI sürükleme → ALT kenar (dy=+4, çizgi y=80)",
-           rD.gy.active && FEQ(rD.dy, 4.0f) && FEQ(rD.gy.pos, 80.0f));
+        ck("AŞAĞI sürükleme → EN YAKIN aday: merkez (dy=+1, çizgi y=65)",
+           rD.gy.active && FEQ(rD.dy, 1.0f) && FEQ(rD.gy.pos, 65.0f));
         Result rU = Calc(g, &t89, 1, 430, 460, 6.0f, 0, -1);
-        ck("YUKARI sürükleme → ÜST kenar (dy=-2, çizgi y=50)",
-           rU.gy.active && FEQ(rU.dy, -2.0f) && FEQ(rU.gy.pos, 50.0f));
+        ck("YUKARI sürükleme → yine EN YAKIN: merkez (dy=+1, çizgi y=65)",
+           rU.gy.active && FEQ(rU.dy, 1.0f) && FEQ(rU.gy.pos, 65.0f));
     }
 
     printf("== I) Editör kaynağı — v8.10 entegrasyonu ==\n");

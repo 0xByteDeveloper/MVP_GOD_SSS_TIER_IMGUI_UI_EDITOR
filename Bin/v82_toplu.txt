@@ -1,5 +1,0 @@
-total=4 ok=4 fail=0 backend=dx11
-0	OK	Dx11 · x64 · Release	x64	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin/V7Projeler/V82Denem\x64\Release\V82Denem.exe
-1	OK	Dx11 · x86 · Release	x86	Release	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin/V7Projeler/V82Denem\Release\V82Denem.exe
-2	OK	Dx11 · x64 · Debug	x64	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin/V7Projeler/V82Denem\x64\Debug\V82Denem.exe
-3	OK	Dx11 · x86 · Debug	x86	Debug	exit=0	err=0	Z:\home\z\my-project\work\god_editor\Bin/V7Projeler/V82Denem\Debug\V82Denem.exe

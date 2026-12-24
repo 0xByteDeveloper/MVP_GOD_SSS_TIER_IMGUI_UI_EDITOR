@@ -1118,10 +1118,20 @@ static std::vector<std::string> s_selftestLines;
 static bool s_selftestActive = false;
 static int s_selftestWaitUntil = -1;
 // olay enjeksiyon kuyruğu (karelere yayılmış mesajlar)
-struct InjectedMsg { int atFrame; UINT msg; WPARAM wp; LPARAM lp; };
+struct InjectedMsg { int atFrame; UINT msg; WPARAM wp; LPARAM lp; bool keybd = false; };
 static std::vector<InjectedMsg> s_inject;
 static void Inject(int framesLater, UINT msg, WPARAM wp, LPARAM lp) {
     InjectedMsg m; m.atFrame = s_selftestFrame + framesLater; m.msg = msg; m.wp = wp; m.lp = lp;
+    s_inject.push_back(m);
+}
+// v8.11: GERÇEK tuş durumu (GetKeyState) güncelleyen zamanlanmış tuş olayı.
+// ImGui Win32 backend Ctrl/Shift/Alt'ı mesajdan DEĞİL GetKeyState'ten okur;
+// PostMessage'le atılan WM_KEYDOWN(VK_CONTROL) tuş durumunu DEĞİŞTİRMEZ →
+// io.KeyCtrl hiçbir zaman true olmaz, Ctrl+Z e2e'de yakalanamazdı.
+// keybd_event ise sentetik GİRİŞ üretir → GetKeyState güncellenir.
+static void InjectKeybd(int framesLater, BYTE vk, bool down) {
+    InjectedMsg m; m.atFrame = s_selftestFrame + framesLater;
+    m.msg = down ? WM_KEYDOWN : WM_KEYUP; m.wp = vk; m.lp = 0; m.keybd = true;
     s_inject.push_back(m);
 }
 static void DrainInject() {
@@ -1129,7 +1139,11 @@ static void DrainInject() {
     if (!hwnd) return;
     for (size_t i = 0; i < s_inject.size(); ) {
         if (s_inject[i].atFrame <= s_selftestFrame) {
-            PostMessageA(hwnd, s_inject[i].msg, s_inject[i].wp, s_inject[i].lp);
+            if (s_inject[i].keybd)
+                keybd_event((BYTE)s_inject[i].wp, 0,
+                            s_inject[i].msg == WM_KEYDOWN ? 0 : KEYEVENTF_KEYUP, 0);
+            else
+                PostMessageA(hwnd, s_inject[i].msg, s_inject[i].wp, s_inject[i].lp);
             s_inject.erase(s_inject.begin() + i);
         } else i++;
     }
@@ -1435,6 +1449,11 @@ static void SelftestStep() {
         }
         else if (cmd == "key") {
             // key <ad> [ctrl] — ad: a-z, del, esc, left/right/up/down, enter, f5, f6
+            // v8.11: CTRL+tuş kombinasyonları KARELERE YAYILIR (Inject): Ctrl down
+            // → +2 kare tuş down → +3 tuş up → +5 Ctrl up. Eski kod dört mesajı da
+            // TEK pompanın içine post ediyordu: tuşun down kenarı hiçbir kare
+            // sınırında tutulmuyor, Ctrl bırakılmış görünüyor ve kısayol
+            // yakalanamıyordu (wine e2e'de "key z 1" Ctrl+Z'yi tetiklemiyordu).
             std::string k; int ctrl = 0; iss >> k >> ctrl;
             UINT vk = 0;
             if (k.size() == 1 && k[0] >= 'a' && k[0] <= 'z') vk = (UINT)(k[0] - 'a' + 'A');
@@ -1449,10 +1468,18 @@ static void SelftestStep() {
             else if (k == "f6") vk = VK_F6;
             HWND hwnd = (HWND)g_mainHwnd;
             if (hwnd && vk) {
-                if (ctrl) { PostMessageA(hwnd, WM_KEYDOWN, VK_CONTROL, 0x1D0001); }
-                PostMessageA(hwnd, WM_KEYDOWN, vk, 0);
-                PostMessageA(hwnd, WM_KEYUP, vk, 0);
-                if (ctrl) { PostMessageA(hwnd, WM_KEYUP, VK_CONTROL, 0x1D0001); }
+                if (!ctrl) {
+                    PostMessageA(hwnd, WM_KEYDOWN, vk, 0);
+                    PostMessageA(hwnd, WM_KEYUP, vk, 0);
+                } else {
+                    // v8.11: Ctrl GERÇEK tuş durumuyla basılı (keybd_event —
+                    // GetKeyState güncellenir; ImGui KeyCtrl'ü buradan okur),
+                    // tuş kendisi karelere yayılmış mesajla (down kenarı korunur)
+                    InjectKeybd(0, VK_CONTROL, true);
+                    Inject(2, WM_KEYDOWN, vk, 0);
+                    Inject(3, WM_KEYUP, vk, 0);
+                    InjectKeybd(5, VK_CONTROL, false);
+                }
             }
         }
         else if (cmd == "paste") { g_model.PasteClipboard(GRID_SIZE, GRID_SIZE); }
@@ -1463,6 +1490,30 @@ static void SelftestStep() {
             // seçim sayısını status'a yaz — test doğrulaması
             s_status = "SEL:" + std::to_string(g_model.selList.size()) +
                        " CLIP:" + std::to_string(!g_model.clipboardJson.empty());
+        }
+        else if (cmd == "pushundo") {
+            // v8.11: pushundo — anlık görüntüyü geri alma yığına it (test kancası)
+            g_model.PushUndo();
+            s_status = "PUSHUNDO";
+        }
+        else if (cmd == "undo") {
+            // v8.11: undo — modeli bir adım geri al (Ctrl+Z ile aynı yol)
+            s_status = g_model.Undo() ? "UNDO-OK" : "UNDO-FAIL";
+        }
+        else if (cmd == "redo") {
+            // v8.11: redo — modeli bir adım ileri al (Ctrl+Y ile aynı yol)
+            s_status = g_model.Redo() ? "REDO-OK" : "REDO-FAIL";
+        }
+        else if (cmd == "selfocus") {
+            // v8.11: selfocus [dosya] — odak (birincil seçim) kimde?
+            // "FOCUS:<nesne-adı>" ya da "FOCUS:FORM" — Ctrl+Z/Y odak testi kanıtı
+            std::string p; std::getline(iss, p); p = TrimA(p);
+            Ctrl* pr = g_model.Primary();
+            std::string line = (g_model.formSelected || !pr)
+                                   ? "FOCUS:FORM\n" : ("FOCUS:" + pr->name + "\n");
+            while (!line.empty() && (line.back() == '\n')) line.pop_back();
+            s_status = line;
+            if (!p.empty()) WriteFileTextA(p, line + "\n");
         }
         else if (cmd == "rclick") {
             // sağ tık enjeksiyonu (bağlam menüsü / seçim testleri)

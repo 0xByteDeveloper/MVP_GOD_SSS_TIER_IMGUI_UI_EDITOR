@@ -1,8 +1,10 @@
 #!/bin/bash
-# run_v89_e2e.sh — v8.9 snapline YÖN KURALI e2e (Wine + Xvfb)
+# run_v89_e2e.sh — v8.9 snapline YÖN KURALI e2e (Wine + Xvfb; v8.11'e uyarlandı)
 # 1) v8.8 regresyonu: sağa sürükle → SOL kenar hizası (button1.x == 240)
-# 2) v8.9 YUKARI: aynı ara konum (y=62) → ÜST kenar → button1.y == 60
-# 3) v8.9 AŞAĞI: aynı ara konum (y=62) → ALT kenar → button1.y == 66
+# 2) v8.9 YUKARI: durak y=61 (üst -1 tek yakın) → ÜST kenar → button1.y == 60
+# 3) v8.9 AŞAĞI: durak y=66 (alt 0 tam hizada) → ALT kenar → button1.y == 66
+# v8.11 NOT: yön artık beraberlikleri çözüyor; duraklar beraberlik DIŞINDA
+# bittiği için üst/alt eşitliği aynı şekilde kanıtlanıyor (60/66).
 set -u
 cd "$(dirname "$0")/.."
 export WINEPREFIX=/tmp/my-project/work/.wine64
@@ -40,17 +42,17 @@ run_editor ../tests/test_v88_e2e_b.txt 15
 check "button1.x == 240 (button2 solu; v8.8 düşüşü korundu)" \
   'python3 -c "import json;d=json.load(open(\"/tmp/v88_snap.imgod\"));c=[x for x in d[\"Forms\"][0][\"Ctrls\"] if x[\"Name\"]==\"button1\"][0];exit(0 if c[\"X\"]==240 else 1)"'
 
-echo "=== 2) v8.9 YUKARI: y=62'den ÜST kenara (y=60) ==="
+echo "=== 2) v8.9 YUKARI: durak y=61 → ÜST kenara (y=60) ==="
 run_editor ../tests/test_v89_e2e_yukari.txt 15
 check "button1.y == 60 (button2 ÜST kenarıyla hizalı)" \
   'python3 -c "import json;d=json.load(open(\"/tmp/v89_up.imgod\"));c=[x for x in d[\"Forms\"][0][\"Ctrls\"] if x[\"Name\"]==\"button1\"][0];exit(0 if c[\"Y\"]==60 else 1)"'
 
-echo "=== 3) v8.9 AŞAĞI: AYNI ara konumdan ALT kenara (y=66) ==="
+echo "=== 3) v8.9 AŞAĞI: durak y=66 → ALT kenara (y=66) ==="
 run_editor ../tests/test_v89_e2e_asagi.txt 15
 check "button1.y == 66 (button1 alt = 94 = button2 ALT kenarı)" \
   'python3 -c "import json;d=json.load(open(\"/tmp/v89_down.imgod\"));c=[x for x in d[\"Forms\"][0][\"Ctrls\"] if x[\"Name\"]==\"button1\"][0];exit(0 if c[\"Y\"]==66 else 1)"'
 
-echo "=== 4) EŞİTLİK KANITI: aynı konum, ters yön → ters kenar ==="
+echo "=== 4) EŞİTLİK KANITI: yukarı → üst, aşağı → alt ==="
 check "yukarı(60) != aşağı(66) — yön kenarı belirler" \
   'python3 -c "
 import json

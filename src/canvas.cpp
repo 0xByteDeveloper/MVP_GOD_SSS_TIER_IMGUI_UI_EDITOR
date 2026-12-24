@@ -1290,11 +1290,12 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
     // çizgilerine YAPIŞIR ("yakınsa aynı hizaya koy" — WinForms tasarımcı
     // davranışı); canlı mavi kılavuz çizgisi gösterilir. ALT basılıyken
     // geçici olarak KAPALI (VS'deki gibi).
-    // v8.9: + YÖN KURALI — kullanıcı "bazı objeler alt kenara, bazıları üst
-    // kenara göre hizalıyordu (eşitsizlik); yukarı sürüklersem üst kenar,
-    // aşağı sürüklersem alt kenar olsun" dedi: sürükleme YÖNÜ, hizalanacak
-    // kenarı YÖNETİR (yön kenarı eşiği içindeyse kesin kazanır; değilse v8.8
-    // "en yakın" düşüşü). Tek yönlü sürüklemede kenar seçimi asla zıplamaz.
+    // v8.9/v8.11: + YÖN KURALI — kullanıcı "bazı objeler alt kenara, bazıları
+    // üst kenara göre hizalıyordu (eşitsizlik); yukarı sürüklersem üst kenar,
+    // aşağı sürüklersem alt kenar olsun" dedi. v8.9 bunu "yön kenarı KESİN
+    // kazanır" ile çözmüştü; v8.11'de kullanıcı ORTA ara durağı istedi:
+    // en yakın aday kazanır, YÖN yalnız BERABERLİKTE bağlar (çeken kazanır)
+    // → üst→orta→alt SIRALI duraklar, hiçbiri ATLANMAZ (320/324/328 senaryosu).
     s_snapGXs = snap::GuideSet{};  s_snapGYs = snap::GuideSet{};
     if (s_dragBody && mpOk && ImGui::IsMouseDown(0)) {
         ImVec2 d(mp.x - s_dragStart.x, mp.y - s_dragStart.y);
@@ -1306,9 +1307,11 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
         }
         g_modelDirty = true;
         // ---- v8.8 snapline hizalaması (ızgara yumuşatmasından SONRA → hizalama kazanır) ----
-        // v8.9 YÖN KURALI: sürükleme yönü = başlangıçtan ŞU ANA net fare
-        // deltası (d) — snap::Calc içinde: yön kenarı (yukarı→üst, aşağı→alt,
-        // sola→sol, sağa→sağ) eşiği içindeyse KESİN kazanır; yoksa en yakın aday.
+        // v8.11 YÖN KURALI (güncellendi): sürükleme yönü = başlangıçtan ŞU ANA
+        // net fare deltası (d) — snap::Calc içinde EN YAKIN aday kazanır; yön
+        // (yukarı/aşağı/sola/sağa) yalnız BERABERLİKLERİ çözer: sürükleme
+        // yönüne ÇEKEN aday geri çekeni ezer → üst→orta→alt SIRALI duraklar
+        // (kullanıcının 320/324/328 senaryosu — ORTA durak artık ATLANMAZ).
         // v8.10 BİRİNCİL EKSEN: snap::Dirs — ölü bölge (±1.5 px) + baskınlık
         // çarpanı; yatay sürüklemedeki küçük dikey kayma kenar dayatmaz →
         // merkez Y hizası (label yazısı ↔ button yazısı) devreye girebilir.
@@ -1340,8 +1343,9 @@ void Draw(const ImVec2& rectMin, const ImVec2& rectMax) {
                 tg.push_back(snap::Rect{ emin.x - s_formPos.x, emin.y - s_formPos.y,
                                          emax.x - s_formPos.x, emax.y - s_formPos.y });
             }
-            // v8.9/v8.10: sürükleme yönü — yukarı→ÜST, aşağı→ALT, sola→SOL,
-            // sağa→SAĞ hizalar (kullanıcının "eşitlik" talebi); zayıf eksen
+            // v8.11: sürükleme yönü — yalnız BERABERLİKLERİ çözer: aynı
+            // uzaklıktaki iki durağın sürükleme yönüne ÇEKEN olanı kazanır
+            // (kullanıcının "eşitlik" talebi burada yaşar); zayıf eksen
             // (ör. yatay sürüklemedeki dikey kayma) YÖNSÜZ sayılır → merkez
             // hizası da kazanabilir.
             int dirX = 0, dirY = 0;

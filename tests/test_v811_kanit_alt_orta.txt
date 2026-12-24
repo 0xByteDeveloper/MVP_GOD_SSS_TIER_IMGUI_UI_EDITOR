@@ -1,0 +1,14 @@
+# v8.11 GÖRSEL KANIT 3/3 — ALT hizadan yukarı → ORTA durak (ters yön)
+# (draghold tuş basılı → ORTA hizasında merkez hattı TURUNCU görünür)
+form 800 600
+add Button 240 328
+add Button 369 320
+set button1 Height 24
+set button2 Height 32
+snap off
+wait 30
+draghold button1 0 -2
+wait 100000
+release
+wait 30
+quit

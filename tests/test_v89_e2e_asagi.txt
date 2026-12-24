@@ -1,17 +1,20 @@
 # v8.9 SNAPLINE E2E — YÖN KURALI / AŞAĞI (Wine + Xvfb altında)
 # Kullanıcı: "aşağı sürüklüyorsam aşağı (alt) kenar hizalansın — eşitsizlik var"
 #
-# AYNI ara konum (y=62), TERS yön: button1'i y=20'den y=62'ye AŞAĞI sürükle
-# (dy=+42). y=62'de üst -2 / alt +4 / merkez +1 (yukarı testiyle AYNI bölge).
-# YÖN = AŞAĞI → ALT kenar kazanır → dy=+4 → button1.y = 66
-# (button1 alt kenarı 66+28=94 = button2 alt kenarı).
-# Yukarı testi 60 verir, bu test 66 → aynı konum, yön kenarı belirler.
+# v8.11 NOT: yön kenarı artık KESİN kazanmaz — en yakın aday kazanır, yön
+# yalnız BERABERLİKLERİ çözer. Bu yüzden durak tam ALT hizasında biter
+# (alt aday 0 px — beraberliğe gerek kalmadan kesin kazanır).
+# button2: 120x34, y=60..94. button1: 120x28, x=40'ta.
+# button1'i y=20'den y=66'ya AŞAĞI sürükle (dy=+46):
+#   durak y=66: alt 0 (tam hizada; merkez +3, üst -6) → ALT kenar kazanır
+#   → button1.y = 66 (button1 alt kenarı 66+28=94 = button2 alt kenarı).
+# Yukarı testi 60 verir, bu test 66 → üst/alt eşitliği SÜRÜYOR.
 add Button 40 20
 add Button 240 60
 set button2 Height 34
 snap off
 wait 30
-dragsnap button1 0 42 /tmp/v89_down.bmp
+dragsnap button1 0 46 /tmp/v89_down.bmp
 wait 25
 objsize button1 /tmp/v89_sizes_down.txt
 objsize button2 /tmp/v89_sizes_down.txt

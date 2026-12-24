@@ -1,0 +1,22 @@
+# v8.11 E2E — ODAK 1/3: Ctrl+Z / Ctrl+Y sonrası odak SON DEĞİŞEN NESNEDE
+# Kullanıcı: "ctrl+Z ctrl+y yaparken son değişen nesne focused olmalı fakat
+# o form'u focused yapıyo" — button1'i sürükle, Ctrl+Z ile geri al:
+# odak button1'de olmalı (formda DEĞİL); Ctrl+Y ile yinele: yine button1'de.
+form 800 600
+add Button 40 40
+add Button 240 40
+snap off
+wait 30
+dragmove button1 60 40
+wait 25
+selfocus /tmp/v811_odak_once.txt
+save /tmp/v811_odak_drag.imgod
+key z 1
+wait 15
+selfocus /tmp/v811_odak_geri.txt
+save /tmp/v811_odak_geri.imgod
+key y 1
+wait 15
+selfocus /tmp/v811_odak_ileri.txt
+save /tmp/v811_odak_ileri.imgod
+quit

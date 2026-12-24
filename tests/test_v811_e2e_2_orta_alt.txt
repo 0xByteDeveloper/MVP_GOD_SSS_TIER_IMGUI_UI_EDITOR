@@ -1,0 +1,19 @@
+# v8.11 E2E — 2/4: ORTA hizadan yine aşağı → ALT kenar durak
+# Kullanıcı: "eğer yine aşağı indirmek istersem aşağı kenarı ayarlatsın"
+# button1 120x24 @ (240,324)'ten +2 px AŞAĞI (ham 326): orta(-2) ↔ alt(+2)
+# beraberliği; yön AŞAĞI → ALT'ı çeken kazanır → y=328, alt kenar çizgisi.
+form 800 600
+add Button 240 324
+add Button 369 320
+set button1 Height 24
+set button2 Height 32
+snap off
+wait 30
+draghold button1 0 2
+wait 40
+snaplines /tmp/v811_2.txt
+screenshot /tmp/v811_2.bmp
+release
+wait 25
+save /tmp/v811_2.imgod
+quit

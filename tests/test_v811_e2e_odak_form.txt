@@ -1,0 +1,19 @@
+# v8.11 E2E — ODAK 2/3: FORMU değiştirdiysem geri alınca FORM odaklanır
+# Kullanıcı: "eğer form'u değiştirmiş olsam formu focused yapabilirdin"
+# Formu BOŞ alanından tıkla (form seçimi — köşe tutamaçları görünür), sonra
+# köşesinden büyüt (dragform), Ctrl+Z ile geri al → FOCUS:FORM.
+form 500 400
+add Button 40 40
+snap off
+wait 30
+clickform 300 200
+wait 12
+dragform 60 40
+wait 25
+selfocus /tmp/v811_form_once.txt
+save /tmp/v811_form_drag.imgod
+key z 1
+wait 15
+selfocus /tmp/v811_form_geri.txt
+save /tmp/v811_form.imgod
+quit

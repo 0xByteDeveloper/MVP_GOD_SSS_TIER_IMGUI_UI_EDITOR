@@ -76,7 +76,7 @@ ok=len(L)==1 and L[0][0]==\"Y\" and int(L[0][1])==1 and abs(float(L[0][2])-77.0)
 sys.exit(0 if ok else 1)"'
 check "görsel kanıt BMP alındı (/tmp/v810_merkez.bmp)" '[ -s /tmp/v810_merkez.bmp ]'
 
-echo "=== 4) v8.9 REGRESYON — yön kuralı (saf dikey sürükleme) korunur ==="
+echo "=== 4) v8.9/v8.11 REGRESYON — üst/alt eşitliği (duraklar beraberlik dışı) ==="
 run_editor ../tests/test_v89_e2e_yukari.txt
 Y1=$(python3 -c "import json;d=json.load(open(\"/tmp/v89_up.imgod\"));c=[x for x in d[\"Forms\"][0][\"Ctrls\"] if x[\"Name\"]==\"button1\"][0];print(c[\"Y\"])" 2>/dev/null)
 run_editor ../tests/test_v89_e2e_asagi.txt

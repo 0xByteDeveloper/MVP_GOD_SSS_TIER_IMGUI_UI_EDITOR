@@ -47,9 +47,31 @@
 //      dikdatörlüğünü ele geçirmez → MERKEZ Y hizası (label yazısı ↔ button
 //      yazısı) devreye GİREBİLİR. Saf dikey sürüklemede yön kuralı aynen sürer.
 //
+//  v8.11 — SIRALI İLERLEME + ORTA ARA DURAK (kullanıcı: "üst konuma eşitledikten
+//    sonra biraz aşağı kaydırınca ALT değil ORTA'yı ayarlatsın; yine aşağı
+//    indirirsem ALT kenarı ayarlatsın; aşağıdan yukarı da AYNI ŞEKİLDE — orta
+//    olayını öğrensin"; senaryo: 120x24 @ (240,320) + 120x32 @ (369,320) →
+//    duraklar 320 üst / 324 orta / 328 alt):
+//    * v8.9'un "YÖN KENARI BASKINDIR" kuralı KALDIRILDI — yön kenarı, merkez
+//      ve öteki kenardan DAHA UZAK olsa bile kazanıyordu; bu yüzden üst hizadan
+//      aşağı sürüklerken ORTA durak ATLANIYORDU (kullanıcının "eksiklik"
+//      dediği şey tam olarak buydu).
+//    * YENİ KURAL: eşiği içindeki adaylardan EN YAKIN kazanır (v8.8 özü geri).
+//      Beraberlikte (±0.01) öncelik sırası:
+//        (1) YÖN — sürükleme yönüne UYUMLU aday (grubu o yöne ÇEKEN, d ile
+//            aynı işaretli) geri ÇEKEN adayı ezer (v8.9'un "eşitlik" talebi
+//            BERABERLİKTE yaşar: 326'dan aşağı → ALT, 326'dan yukarı → ORTA);
+//        (2) merkez > min kenar > max kenar (KindPrio — v8.8'den);
+//        (3) form hedefi önce.
+//      Böylece sürükledikçe duraklar SIRAYLA devreye girer: üst → orta → alt
+//      (aşağıda) ve alt → orta → üst (yukarıda); hiçbir durak ATLANMAZ, hiçbir
+//      konumda sonuç TİTREMEZ (deterministik).
+//    * dirX/dirY canvas'tan gelmeye DEVAM EDER — ama artık aday ELEMEZ,
+//      yalnız BERABERLİKLERİ çözer (x2 senaryosu ve v8.8 düşüşü aynen sürer).
+//
 //  Başlıksız/bağımlılıksız saf fonksiyon → tests/test_v88_logic.cpp,
-//  tests/test_v89_logic.cpp ve tests/test_v810_logic.cpp birim testlerinde
-//  doğrudan kullanılır.
+//  tests/test_v89_logic.cpp, tests/test_v810_logic.cpp ve
+//  tests/test_v811_logic.cpp birim testlerinde doğrudan kullanılır.
 // ============================================================================
 #pragma once
 
@@ -85,21 +107,37 @@ namespace detail {
         Rect  t{};           // hedef dikdörtgeni — DEĞERLE (kopya; scope güvenli)
     };
 
+    // d sürükleme YÖNÜNE uyumlu mu? (dir>0: d>0 çeker; dir<0: d<0 çeker)
+    // v8.11: tam çakışma (d≈0) yön kaydı sayılmaz — nötr kabul edilir.
+    inline bool PullsWithDir(float d, int dir) {
+        return (dir > 0 && d > 0.001f) || (dir < 0 && d < -0.001f);
+    }
+
     // Havuza aday sun: |d| <= threshold ise geçerlidir. Daha yakınsa değiştir;
-    // beraberlikte (±0.01) tür önceliği merkez > min > max, sonra form önce.
+    // beraberlikte (±0.01) v8.11 sırası:
+    //   (1) YÖN — sürükleme yönüne UYUMLU (çeken) aday, GERİ çeken adayı ezer
+    //       (320 hizasından +2 px aşağıda üst↔orta beraberliği → ORTA kazanır:
+    //       kullanıcı "üstten aşağı önce ORTA'ya otursun" dedi);
+    //   (2) tür önceliği merkez > min > max (KindPrio);
+    //   (3) form hedefi önce.
     inline void Offer(Cand& best, float gEdge, float tEdge, float threshold,
-                      int kind, bool form, const Rect& t) {
+                      int kind, bool form, const Rect& t, int dir = 0) {
         float d  = tEdge - gEdge;
         float ad = AbsF(d);
         if (ad > threshold) return;                        // çok uzak — aday değil
         if (!best.ok) { best.ok = true; best.d = d; best.line = tEdge; best.kind = kind; best.form = form; best.t = t; return; }
         float bad = AbsF(best.d);
         if (ad < bad - 0.01f) { best.ok = true; best.d = d; best.line = tEdge; best.kind = kind; best.form = form; best.t = t; return; }
-        if (ad < bad + 0.01f) {                            // beraberlik — öncelik
-            int pn = KindPrio(kind), po = KindPrio(best.kind);
-            if (pn < po || (pn == po && form && !best.form)) {
-                best.ok = true; best.d = d; best.line = tEdge; best.kind = kind; best.form = form; best.t = t;
+        if (ad < bad + 0.01f) {                            // beraberlik — v8.11
+            bool cAhead = PullsWithDir(d, dir);
+            bool bAhead = PullsWithDir(best.d, dir);
+            bool take = false;
+            if (cAhead != bAhead) take = cAhead;           // (1) yön: çeken kazanır
+            else {                                          // (2)+(3) v8.8 kuralı
+                int pn = KindPrio(kind), po = KindPrio(best.kind);
+                take = (pn < po) || (pn == po && form && !best.form);
             }
+            if (take) { best.ok = true; best.d = d; best.line = tEdge; best.kind = kind; best.form = form; best.t = t; }
         }
     }
 
@@ -150,22 +188,20 @@ namespace detail {
 // n        : hedef sayısı
 // formW/H  : formun tasarım boyutu (kenar/merkez hedefi; 0 → form hedefi yok)
 // threshold: yakınlık eşiği (piksel) — VS ~6-10 px
-// dirX/dirY (v8.9): o eksende NET sürükleme yönü; -1 = sol/yukarı,
-//   +1 = sağ/aşağı, 0 = belirsiz (ölü bölge / saf v8.8 kuralı).
-//   Yön kenarı eşiği içindeyse o kenar KESİN kazanır ("yukarı sürüklersem
-//   üst kenar"); yön kenarı hiçbir hedefte yakında değilse v8.8'in
-//   "en yakın aday"ı devreye girer (x2 senaryosu korunur).
+// dirX/dirY (v8.11): o eksende NET sürükleme yönü; -1 = sol/yukarı,
+//   +1 = sağ/aşağı, 0 = belirsiz (ölü bölge). v8.9'da yön kenarını ZORLA
+//   kazandırıyordu (ORTA durak atlanıyordu); v8.11'de TÜM adaylar tek havuzda
+//   yarışır, EN YAKIN kazanır, yön YALNIZCA beraberlikleri (±0.01) çözer:
+//   sürükleme yönüne ÇEKEN aday geri çekene üstün gelir → üst→orta→alt
+//   SIRALI durak ilerlemesi (kullanıcının 320/324/328 senaryosu).
 inline Result Calc(const Rect& g, const Rect* tg, int n, float formW, float formH,
                    float threshold = 6.0f, int dirX = 0, int dirY = 0) {
     Result res;
     const float gCx = (g.l + g.r) * 0.5f, gCy = (g.t + g.b) * 0.5f;
 
-    // her eksende İKİ havuz:
-    //   Dir — yalnız YÖN kenarı adayları (dir=0 ikincide de boş kalır)
-    //   All — TÜM adaylar (dir=0 → doğrudan bu kazanır; dir≠0 ve Dir boşsa düşüş)
-    detail::Cand xDir, xAll, yDir, yAll;
-    const int xDirKind = dirX < 0 ? 0 : (dirX > 0 ? 2 : -1);   // 0=sol, 2=sağ
-    const int yDirKind = dirY < 0 ? 0 : (dirY > 0 ? 2 : -1);   // 0=üst, 2=alt
+    // v8.11: her eksende TEK havuz — TÜM adaylar (sol/merkez/sağ ve
+    // üst/merkez/alt) arasından EN YAKIN kazanır; dir yalnız beraberlikte bağlar
+    detail::Cand xAll, yAll;
 
     for (int i = -1; i < n; ++i) {                   // -1: form pseudo-hedefi
         const Rect* t;
@@ -179,26 +215,19 @@ inline Result Calc(const Rect& g, const Rect* tg, int n, float formW, float form
         const float tCx = (t->l + t->r) * 0.5f, tCy = (t->t + t->b) * 0.5f;
 
         // ---- X adayları: sol↔sol (k0), merkez (k1), sağ↔sağ (k2) ----
-        detail::Offer(xAll, g.l,  t->l,  threshold, 0, isForm, *t);
-        detail::Offer(xAll, g.r,  t->r,  threshold, 2, isForm, *t);
-        detail::Offer(xAll, gCx,  tCx,   threshold, 1, isForm, *t);
-        if (xDirKind == 0) detail::Offer(xDir, g.l, t->l, threshold, 0, isForm, *t);
-        if (xDirKind == 2) detail::Offer(xDir, g.r, t->r, threshold, 2, isForm, *t);
+        detail::Offer(xAll, g.l,  t->l,  threshold, 0, isForm, *t, dirX);
+        detail::Offer(xAll, g.r,  t->r,  threshold, 2, isForm, *t, dirX);
+        detail::Offer(xAll, gCx,  tCx,   threshold, 1, isForm, *t, dirX);
 
         // ---- Y adayları: üst↔üst (k0), merkez (k1), alt↔alt (k2) ----
-        detail::Offer(yAll, g.t,  t->t,  threshold, 0, isForm, *t);
-        detail::Offer(yAll, g.b,  t->b,  threshold, 2, isForm, *t);
-        detail::Offer(yAll, gCy,  tCy,   threshold, 1, isForm, *t);
-        if (yDirKind == 0) detail::Offer(yDir, g.t, t->t, threshold, 0, isForm, *t);
-        if (yDirKind == 2) detail::Offer(yDir, g.b, t->b, threshold, 2, isForm, *t);
+        detail::Offer(yAll, g.t,  t->t,  threshold, 0, isForm, *t, dirY);
+        detail::Offer(yAll, g.b,  t->b,  threshold, 2, isForm, *t, dirY);
+        detail::Offer(yAll, gCy,  tCy,   threshold, 1, isForm, *t, dirY);
     }
 
-    // kazanan: yön kenarı havuzu DOLUysa o (v8.9 yön kuralı);
-    // boşsa tüm adaylar arasından en yakın (v8.8 kuralı — düşüş)
-    detail::Cand wx = xDir.ok ? xDir : xAll;
-    detail::Cand wy = yDir.ok ? yDir : yAll;
-    if (wx.ok) { res.dx = wx.d; detail::ExtendGuide(res.gx, wx.line, g, wx, tg, n, true,  formH); }
-    if (wy.ok) { res.dy = wy.d; detail::ExtendGuide(res.gy, wy.line, g, wy, tg, n, false, formW); }
+    // kazanan: en yakın aday (v8.11); dir beraberlikleri Offer içinde çözdü
+    if (xAll.ok) { res.dx = xAll.d; detail::ExtendGuide(res.gx, xAll.line, g, xAll, tg, n, true,  formH); }
+    if (yAll.ok) { res.dy = yAll.d; detail::ExtendGuide(res.gy, yAll.line, g, yAll, tg, n, false, formW); }
     return res;
 }
 
